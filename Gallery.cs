@@ -76,6 +76,7 @@ internal sealed partial class Gallery : PanelForm
         grid.AutoScroll = true;
         online.Controls.AddRange(new Control[] { feed, query, search, previous, next, pageInfo, grid });
         Controls.AddRange(new Control[] { title, help, online, bottom });
+        SetupReceiver();
         feed.SelectedIndexChanged += async delegate {
             bool wall = feed.SelectedIndex == 0;
             string[] choices = wall ? new[] { "风景", "海洋", "雪山", "森林", "夜景", "赛博朋克", "动漫", "日落", "星空" } :
@@ -88,13 +89,14 @@ internal sealed partial class Gallery : PanelForm
         Shown += delegate { feed.SelectedIndex = 0; };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (listing != null) listing.Cancel();
+            StopReceiving();
             if (!Importing) return;
             args.Cancel = true;
             pendingClose = true;
             batch.Cancel();
             Report("正在取消并清理临时文件…");
         };
-        FormClosed += delegate { ClearCards(); tips.Dispose(); };
+        FormClosed += delegate { ClearCards(); tips.Dispose(); receiverTimer.Dispose(); };
     }
 
     private void Report(string text)
@@ -108,7 +110,7 @@ internal sealed partial class Gallery : PanelForm
     {
         if (IsDisposed) return;
         bool free = !Importing;
-        search.Enabled = feed.Enabled = query.Enabled = hd.Enabled = free;
+        search.Enabled = feed.Enabled = query.Enabled = hd.Enabled = receive.Enabled = free;
         previous.Enabled = free && page > 1;
         next.Enabled = free && more;
         pageInfo.Text = page == 0 ? "" : "第 " + page + " 页";
@@ -128,6 +130,7 @@ internal sealed partial class Gallery : PanelForm
             check.Parent.BackColor = check.Checked ? Color.FromArgb(214, 242, 237) : Color.White;
         }
         syncing = false;
+        RefreshReceiver();
     }
 
     private void ClearCards()
@@ -233,7 +236,7 @@ internal sealed partial class Gallery : PanelForm
                 }
                 finally { grid.ResumeLayout(true); }
                 RefreshActions();
-                Report("已找到 " + thumbs.Count + " 项，正在加载缩略图…");
+                if (online.Visible && !Importing) Report("已找到 " + thumbs.Count + " 项，正在加载缩略图…");
                 var complete = await Task.WhenAll(thumbs);
                 if (cancel.IsCancellationRequested || Importing || !online.Visible || view != generation) return;
                 int missing = complete.Count(ok => !ok);
@@ -244,7 +247,7 @@ internal sealed partial class Gallery : PanelForm
         }
         catch (Exception error)
         {
-            if (!cancel.IsCancellationRequested) Report("获取失败，请重试。" + error.GetBaseException().Message);
+            if (!cancel.IsCancellationRequested && online.Visible && !Importing) Report("获取失败，请重试。" + error.GetBaseException().Message);
         }
         finally
         {

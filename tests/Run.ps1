@@ -13,6 +13,8 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot prepare image' }
     ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=0x31465b:size=1920x1080:rate=24:duration=2' -f lavfi -i 'sine=frequency=400:duration=2' -vf "drawbox=x=0:y=0:w=iw:h=ih:color=0x654032:t=fill:enable='gte(t,1)'" -threads 2 -c:v libx264 -preset ultrafast -c:a aac demo.mp4
     if ($LASTEXITCODE) { throw 'Cannot prepare video' }
+    ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=size=320x180:duration=1' -frames:v 1 -threads 1 small.png
+    if ($LASTEXITCODE) { throw 'Cannot prepare thumbnail' }
     Set-Content -LiteralPath invalid.jpg -Value invalid
     if ($Online) { & .\Tests.exe --online } else { & .\Tests.exe }
     if ($LASTEXITCODE) { throw 'Integration tests failed' }

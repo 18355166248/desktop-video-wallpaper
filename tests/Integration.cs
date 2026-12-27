@@ -132,7 +132,14 @@ internal static class Integration
         using (var panel = new Controller(null))
         {
             panel.Shown += async delegate {
-                try { await Verify(panel); }
+                try
+                {
+                    await Verify(panel);
+                    panel.StopPlayback();
+                    await InboxChecks.Run();
+                    await panel.ImportFiles(new[] { "demo.mp4" });
+                    await Until(() => Layer() != IntPtr.Zero, "play before exit");
+                }
                 catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
                 finally { panel.Close(); }
             };
