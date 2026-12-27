@@ -27,10 +27,8 @@ internal static class Program
     }
 }
 
-internal sealed class Controller : Form
+internal sealed class Controller : PanelForm
 {
-    private static readonly Color Ink = Color.FromArgb(23, 43, 58), Muted = Color.FromArgb(80, 102, 117),
-        Accent = Color.FromArgb(0, 111, 109), Paper = Color.FromArgb(242, 246, 248);
     private readonly Library library = new Library(AppDomain.CurrentDomain.BaseDirectory);
     private readonly List<Wallpaper> items = new List<Wallpaper>();
     private readonly Dictionary<Wallpaper, Button> buttons = new Dictionary<Wallpaper, Button>();
@@ -38,30 +36,30 @@ internal sealed class Controller : Form
     private readonly FlowLayoutPanel rows = new FlowLayoutPanel();
     private readonly ToolTip tips = new ToolTip();
     private readonly Label summary, now, details;
-    private readonly Button import, stop;
+    private readonly Button import, discover, stop;
+    private Gallery gallery;
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 400 };
     private readonly Player player;
-    private bool busy, exiting;
+    private bool busy;
+    private volatile bool exiting;
     private string message;
     private DateTime until;
-    private float scale = 1;
 
-    public Controller(string initialPath)
+    public Controller(string initialPath) : base(846, 576)
     {
         Text = "桌面壁纸";
-        BackColor = Paper;
-        Font = new Font("Microsoft YaHei UI", 10);
-        AutoScaleMode = AutoScaleMode.None;
-        using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.Manual;
-        var area = Screen.PrimaryScreen.WorkingArea;
-        scale = Math.Min(scale, Math.Min(area.Width / 880f, area.Height / 450f));
-        ClientSize = new Size(U(846), U(576));
         var title = Caption("本地壁纸库", 24, 15, 330, 36, 18, true, Ink);
-        summary = Caption("正在读取壁纸…", 26, 55, 620, 24, 10, false, Muted);
-        import = ActionButton("＋  本地导入", 676, 25, 144, true);
+        summary = Caption("正在读取壁纸…", 26, 55, 480, 24, 10, false, Muted);
+        import = ActionButton("＋  本地导入", 522, 25, 138, false);
+        discover = ActionButton("发现在线壁纸", 674, 25, 146, true);
+        discover.Click += delegate {
+            if (gallery == null || gallery.IsDisposed)
+            {
+                gallery = new Gallery(new Acquisition(library.Folder), HasSource, Accept);
+                gallery.Show(this);
+            }
+            else { gallery.WindowState = FormWindowState.Normal; gallery.Activate(); }
+        };
         import.Click += delegate { Browse(); };
         rows.Location = new Point(U(22), U(91));
         rows.Width = U(824);
@@ -74,7 +72,7 @@ internal sealed class Controller : Form
         now = Caption("", 25, 13, 640, 31, 12, true, Ink);
         details = Caption("", 26, 47, 640, 26, 9.5f, false, Muted);
         footer.Controls.AddRange(new Control[] { now, details, stop });
-        Controls.AddRange(new Control[] { title, summary, import, rows, footer });
+        Controls.AddRange(new Control[] { title, summary, import, discover, rows, footer });
         player = new Player(Notify);
         LayoutRows(true);
         RefreshState();
@@ -83,7 +81,15 @@ internal sealed class Controller : Form
             timer.Start();
             await LoadLibrary(initialPath);
         };
-        FormClosing += delegate {
+        FormClosing += delegate(object sender, FormClosingEventArgs e) {
+            if (gallery != null && !gallery.IsDisposed && gallery.Importing)
+            {
+                e.Cancel = true;
+                gallery.FormClosed += delegate { if (!IsDisposed) BeginInvoke((Action)Close); };
+                gallery.Close();
+                return;
+            }
+            if (e.Cancel) return;
             exiting = true;
             timer.Stop();
             closing.Cancel();
@@ -94,31 +100,6 @@ internal sealed class Controller : Form
             tips.Dispose();
             foreach (var item in items) if (item.Cover != null) item.Cover.Dispose();
         };
-    }
-
-    private int U(int n) { return (int)Math.Round(n * scale); }
-
-    private Label Caption(string text, int x, int y, int width, int height, float points, bool bold, Color color)
-    {
-        var label = new Label {
-            Text = text, UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font(Font.FontFamily, points * scale * 96f / 72f, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel),
-            ForeColor = color, BackColor = Color.Transparent
-        };
-        label.SetBounds(U(x), U(y), U(width), U(height));
-        return label;
-    }
-
-    private Button ActionButton(string text, int x, int y, int width, bool filled)
-    {
-        var button = new Button {
-            Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-            Font = new Font(Font.FontFamily, 14 * scale, FontStyle.Regular, GraphicsUnit.Pixel),
-            ForeColor = filled ? Color.White : Ink, BackColor = filled ? Accent : Color.White
-        };
-        button.SetBounds(U(x), U(y), U(width), U(40));
-        button.FlatAppearance.BorderColor = filled ? Accent : Color.FromArgb(197, 210, 216);
-        return button;
     }
 
     private void LayoutRows(bool center)
@@ -157,7 +138,8 @@ internal sealed class Controller : Form
             item.Resolution.Width, item.Resolution.Height, type);
         var label = Caption(item.Name, 214, 15, 415, 33, 13, true, Ink);
         var metadata = Caption(info, 215, 50, 417, 26, 10.5f, false, Muted);
-        var source = Caption(item.Source.Length == 0 ? "本地文件" : "哲风壁纸  ·  查看来源 ↗", 215, 81, 420, 26, 9.5f, false,
+        string provider = Discovery.PageName(item.Source);
+        var source = Caption(provider.Length == 0 ? "本地文件" : provider + "  ·  查看来源 ↗", 215, 81, 420, 26, 9.5f, false,
             item.Source.Length == 0 ? Muted : Accent);
         var apply = ActionButton("应用壁纸", 655, 24, 122, false);
         var remove = ActionButton("移出壁纸库", 655, 70, 122, false);
@@ -169,7 +151,7 @@ internal sealed class Controller : Form
             c.Click += delegate { SelectItem(item); };
             tips.SetToolTip(c, item.Path);
         }
-        if (item.Source.StartsWith("https://haowallpaper.com/homeViewLook/", StringComparison.Ordinal))
+        if (provider.Length > 0)
         {
             tips.SetToolTip(source, item.Source);
             source.Click += delegate {
@@ -244,11 +226,11 @@ internal sealed class Controller : Form
                     var fresh = await ReadItem(path, item == null ? Path.GetFileNameWithoutExtension(path) : item.Name,
                         item == null ? "" : item.Source);
                     if (exiting) { fresh.Cover.Dispose(); return; }
-                    var updated = items.Where(i => i != item).Concat(new[] { fresh }).ToList();
+                    var updated = new[] { fresh }.Concat(items.Where(i => i != item)).ToList();
                     try { library.Save(updated); }
                     catch { fresh.Cover.Dispose(); throw; }
                     items.Remove(item);
-                    items.Add(fresh);
+                    items.Insert(0, fresh);
                     item = fresh;
                 }
                 if (first == null) first = item;
@@ -261,6 +243,30 @@ internal sealed class Controller : Form
         Rebuild(false);
         if (first != null) SelectItem(first);
         if (failure != null) ShowMessage(failure);
+    }
+
+    private bool HasSource(string source)
+    {
+        return items.Any(i => i.Source == source && File.Exists(i.Path) && i.Cover != null);
+    }
+
+    private bool Accept(Wallpaper item)
+    {
+        var known = items.Find(i => String.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+        if (exiting || (known != null && known.Cover != null))
+        {
+            item.Cover.Dispose();
+            return false;
+        }
+        var updated = new[] { item }.Concat(items.Where(i => i != known));
+        try { library.Save(updated); }
+        catch { item.Cover.Dispose(); throw; }
+        if (known != null) items.Remove(known);
+        items.Insert(0, item);
+        Rebuild(false);
+        rows.AutoScrollPosition = Point.Empty;
+        ShowMessage("已加入本地库，点击缩略图即可应用。");
+        return true;
     }
 
     private void Remove(Wallpaper item)
@@ -311,6 +317,7 @@ internal sealed class Controller : Form
     private void RefreshState()
     {
         import.Enabled = !busy;
+        discover.Enabled = !busy;
         stop.Enabled = player.Active != null || player.Loading != null;
         now.Text = player.Loading != null ? "正在加载    " + player.Loading.Name :
             player.Active == null ? "未应用壁纸" : (player.Active.IsImage ? "正在显示    " : "正在播放    ") + player.Active.Name;

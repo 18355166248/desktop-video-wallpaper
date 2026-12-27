@@ -1,0 +1,304 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+internal sealed partial class Gallery : PanelForm
+{
+    private readonly Acquisition storage;
+    private readonly Func<string,bool> known;
+    private readonly Func<Wallpaper,bool> accept;
+    private readonly Panel online = new Panel();
+    private readonly ComboBox feed = new ComboBox(), query = new ComboBox();
+    private readonly FlowLayoutPanel grid = new FlowLayoutPanel();
+    private readonly CheckBox hd = new CheckBox();
+    private readonly Label status, pageInfo;
+    private readonly Button search, previous, next, save, clear;
+    private readonly ToolTip tips = new ToolTip();
+    private readonly List<Candidate> basket = new List<Candidate>();
+    private readonly Dictionary<CheckBox,Candidate> cards = new Dictionary<CheckBox,Candidate>();
+    private CancellationTokenSource listing, batch;
+    private int page, generation;
+    private bool more, pendingClose, syncing;
+    private string term;
+    private Feed selected;
+    public bool Importing { get { return batch != null; } }
+
+    public Gallery(Acquisition destination, Func<string,bool> registered, Func<Wallpaper,bool> add) : base(984, 744)
+    {
+        storage = destination;
+        known = registered;
+        accept = add;
+        Text = "发现在线壁纸";
+        var title = Caption("发现壁纸", 23, 12, 139, 42, 18, true, Ink);
+        var help = Caption("勾选图片或视频，下载和校验完成后自动入库", 170, 16, 590, 36, 10, false, Muted);
+        var bottom = new Panel { Height = U(74), BackColor = Color.White, Dock = DockStyle.Bottom };
+        status = Caption("", 22, 8, 505, 58, 10, false, Ink);
+        Place(hd, 537, 17, 130, 40);
+        hd.Text = "仅收 1080p+";
+        hd.Checked = true;
+        tips.SetToolTip(hd, "以下载后实测的宽和高为准，要求至少 1920 × 1080");
+        clear = ActionButton("清空选择", 673, 17, 105, false);
+        clear.Click += delegate { basket.Clear(); RefreshActions(); };
+        save = ActionButton("导入所选", 790, 17, 168, true);
+        save.Click += async delegate {
+            if (Importing) { batch.Cancel(); return; }
+            await DownloadSelected();
+        };
+        bottom.Controls.AddRange(new Control[] { status, hd, clear, save });
+        online.SetBounds(0, U(69), U(984), U(600));
+        Place(feed, 24, 4, 190, 34);
+        feed.AccessibleName = "在线来源";
+        feed.DropDownStyle = ComboBoxStyle.DropDownList;
+        feed.Items.AddRange(new object[] { "Wallhaven  ·  图片", "NASA  ·  视频", "NASA  ·  图片" });
+        Place(query, 225, 4, 324, 34);
+        query.MaxLength = 100;
+        query.AccessibleName = "搜索关键词";
+        tips.SetToolTip(query, "可选择中文主题或输入英文关键词，回车搜索");
+        query.KeyDown += async delegate(object sender, KeyEventArgs e) {
+            if (e.KeyCode != Keys.Enter || Importing) return;
+            e.SuppressKeyPress = true;
+            await Search(1, true);
+        };
+        search = ActionButton("一键获取", 562, 0, 114, true);
+        search.Click += async delegate { await Search(1, true); };
+        previous = ActionButton("上一页", 706, 0, 82, false);
+        next = ActionButton("下一页", 876, 0, 82, false);
+        pageInfo = Caption("", 790, 0, 84, 40, 10, false, Muted);
+        pageInfo.TextAlign = ContentAlignment.MiddleCenter;
+        previous.Click += async delegate { await Search(page - 1, false); };
+        next.Click += async delegate { await Search(page + 1, false); };
+        grid.SetBounds(U(24), U(58), U(960), U(541));
+        grid.AutoScroll = true;
+        online.Controls.AddRange(new Control[] { feed, query, search, previous, next, pageInfo, grid });
+        Controls.AddRange(new Control[] { title, help, online, bottom });
+        feed.SelectedIndexChanged += async delegate {
+            bool wall = feed.SelectedIndex == 0;
+            string[] choices = wall ? new[] { "风景", "海洋", "雪山", "森林", "夜景", "赛博朋克", "动漫", "日落", "星空" } :
+                new[] { feed.SelectedIndex == 1 ? "极光" : "星云", "月球", "地球", "地球延时", "银河", "火星", "太阳" };
+            query.Items.Clear();
+            query.Items.AddRange(choices);
+            query.SelectedIndex = 0;
+            await Search(1, true);
+        };
+        Shown += delegate { feed.SelectedIndex = 0; };
+        FormClosing += delegate(object sender, FormClosingEventArgs args) {
+            if (listing != null) listing.Cancel();
+            if (!Importing) return;
+            args.Cancel = true;
+            pendingClose = true;
+            batch.Cancel();
+            Report("正在取消并清理临时文件…");
+        };
+        FormClosed += delegate { ClearCards(); tips.Dispose(); };
+    }
+
+    private void Report(string text)
+    {
+        if (IsDisposed) return;
+        status.Text = text;
+        tips.SetToolTip(status, text);
+    }
+
+    private void RefreshActions()
+    {
+        if (IsDisposed) return;
+        bool free = !Importing;
+        search.Enabled = feed.Enabled = query.Enabled = hd.Enabled = free;
+        previous.Enabled = free && page > 1;
+        next.Enabled = free && more;
+        pageInfo.Text = page == 0 ? "" : "第 " + page + " 页";
+        clear.Visible = online.Visible;
+        clear.Enabled = free && basket.Count > 0;
+        save.Text = !free ? "取消导入" : "导入所选  (" + basket.Count + ")";
+        save.Visible = online.Visible || !free;
+        save.Enabled = !free || basket.Count > 0;
+        syncing = true;
+        foreach (var pair in cards)
+        {
+            var check = pair.Key;
+            bool added = known(pair.Value.Source);
+            check.Checked = basket.Any(c => c.Source == pair.Value.Source);
+            check.Text = added ? "已入库" : check.Checked ? "已选" : "选择";
+            check.Enabled = free && !added;
+            check.Parent.BackColor = check.Checked ? Color.FromArgb(214, 242, 237) : Color.White;
+        }
+        syncing = false;
+    }
+
+    private void ClearCards()
+    {
+        foreach (var box in cards.Keys)
+        {
+            var photo = box.Parent.Controls.OfType<PictureBox>().Single();
+            if (photo.Image != null) photo.Image.Dispose();
+        }
+        cards.Clear();
+        while (grid.Controls.Count > 0) grid.Controls[0].Dispose();
+        grid.AutoScrollPosition = Point.Empty;
+    }
+
+    private PictureBox Tile(Candidate item)
+    {
+        var panel = new Panel { Width = U(301), Height = U(233), Margin = new Padding(0,0,U(12),U(14)),
+            BackColor = Color.White, Cursor = Cursors.Hand };
+        var image = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(218,227,232) };
+        image.SetBounds(0,0,U(301),U(169));
+        var name = Caption(item.Title, 9, 171, 280, 28, 10, true, Ink);
+        string detail = item.Video ? "视频  ·  NASA" : "图片  ·  NASA";
+        if (!item.Dimensions.IsEmpty)
+            detail = item.Dimensions.Width + " × " + item.Dimensions.Height + "   ·   " +
+                (item.Bytes / 1048576.0).ToString("0.0") + " MiB";
+        var link = Caption(detail + "  ↗", 10, 199, 207, 26, 9, false, Accent);
+        tips.SetToolTip(link, item.Source);
+        link.Click += delegate {
+            if (Discovery.PageName(item.Source) == "") return;
+            try { System.Diagnostics.Process.Start(item.Source); }
+            catch (Exception error) { Report(error.Message); }
+        };
+        var choice = new CheckBox { ForeColor = Accent, Cursor = Cursors.Hand };
+        Place(choice, 216, 196, 83, 31);
+        cards.Add(choice,item);
+        choice.CheckedChanged += delegate {
+            if (syncing) return;
+            basket.RemoveAll(c => c.Source == item.Source);
+            if (choice.Checked) basket.Add(item);
+            RefreshActions();
+        };
+        foreach (var control in new Control[] { image, name, panel })
+        {
+            tips.SetToolTip(control, item.Title + "\n" + item.Source);
+            control.Click += delegate { if (choice.Enabled) choice.Checked = !choice.Checked; };
+        }
+        panel.Controls.AddRange(new Control[] { image, name, link, choice });
+        grid.Controls.Add(panel);
+        return image;
+    }
+
+    private static async Task<bool> ShowPreview(Candidate item, PictureBox box, SemaphoreSlim slots, CancellationToken cancel)
+    {
+        await slots.WaitAsync(cancel);
+        try
+        {
+            var bitmap = await CatalogWeb.Preview(item, cancel);
+            if (box.IsDisposed || cancel.IsCancellationRequested) { bitmap.Dispose(); return false; }
+            box.Image = bitmap;
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception)
+        {
+            if (!box.IsDisposed) box.BackColor = Color.LightGray;
+            return false;
+        }
+        finally { slots.Release(); }
+    }
+
+    private async Task Search(int number, bool restart)
+    {
+        if (Importing || number < 1) return;
+        if (listing != null) listing.Cancel();
+        var request = new CancellationTokenSource();
+        listing = request;
+        var cancel = request.Token;
+        if (restart)
+        {
+            term = query.Text;
+            selected = (Feed)feed.SelectedIndex;
+        }
+        ClearCards();
+        more = false;
+        page = 0;
+        RefreshActions();
+        int view = ++generation;
+        Report("正在检索在线壁纸…");
+        try
+        {
+            var result = await Discovery.Search(selected, term, number, cancel);
+            cancel.ThrowIfCancellationRequested();
+            page = number;
+            more = result.HasNext;
+            var thumbs = new List<Task<bool>>();
+            using (var slots = new SemaphoreSlim(4))
+            {
+                grid.SuspendLayout();
+                try
+                {
+                    foreach (var item in result.Items)
+                        thumbs.Add(ShowPreview(item, Tile(item), slots, cancel));
+                }
+                finally { grid.ResumeLayout(true); }
+                RefreshActions();
+                Report("已找到 " + thumbs.Count + " 项，正在加载缩略图…");
+                var complete = await Task.WhenAll(thumbs);
+                if (cancel.IsCancellationRequested || Importing || !online.Visible || view != generation) return;
+                int missing = complete.Count(ok => !ok);
+                Report(complete.Length == 0 ? "没有匹配结果，请换一个关键词。" :
+                    "本页 " + complete.Length + " 项   ·   点击图片多选，支持跨页选择" +
+                    (missing == 0 ? "" : "   ·   " + missing + " 张预览加载失败"));
+            }
+        }
+        catch (Exception error)
+        {
+            if (!cancel.IsCancellationRequested) Report("获取失败，请重试。" + error.GetBaseException().Message);
+        }
+        finally
+        {
+            if (listing == request) listing = null;
+            request.Dispose();
+        }
+    }
+
+    private async Task DownloadSelected()
+    {
+        generation++;
+        var jobs = basket.ToArray();
+        if (jobs.Length == 0 || Importing) return;
+        var failures = new List<string>();
+        int count = 0, skipped = 0;
+        bool filter = hd.Checked;
+        batch = new CancellationTokenSource();
+        var token = batch.Token;
+        RefreshActions();
+        try
+        {
+            for (int index = 0; index < jobs.Length; index++)
+            {
+                Candidate job = jobs[index];
+                string prefix = (index + 1) + " / " + jobs.Length + "    ";
+                var progress = new Progress<string>(s => { if (Importing && !token.IsCancellationRequested) Report(prefix + s); });
+                Report(prefix + "正在获取源文件…");
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (known(job.Source)) skipped++;
+                    else
+                    {
+                        var item = await Task.Run(() => storage.Fetch(job, filter, progress, token), token);
+                        if (accept(item)) count++; else skipped++;
+                    }
+                    basket.Remove(job);
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception error) { failures.Add(job.Title + "  " + error.GetBaseException().Message); }
+            }
+            string result = (token.IsCancellationRequested ? "已取消。 " : "") + "已入库 " + count + " 项";
+            if (skipped > 0) result += "，重复 " + skipped + " 项";
+            if (failures.Count > 0) result += "，失败 " + failures.Count + " 项，保留选择可重试。\n" + String.Join("\n", failures);
+            Report(result);
+        }
+        finally { FinishBatch(); }
+    }
+
+    private void FinishBatch()
+    {
+        batch.Dispose();
+        batch = null;
+        RefreshActions();
+        if (pendingClose) Close();
+    }
+}
