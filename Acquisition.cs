@@ -18,6 +18,25 @@ internal sealed class Acquisition
             return BitConverter.ToString(hash.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
     }
 
+    private string Publish(string temporary, string suffix, CancellationToken cancel)
+    {
+        var input = new FileInfo(temporary);
+        string hash = Digest(temporary);
+        string destination = Path.Combine(folder, "wall-" + hash.Substring(0, 24) + suffix);
+        // 旧版库使用可读文件名，先按长度筛选，再用完整摘要确认是否已有相同文件。
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (file.Name.StartsWith(".", StringComparison.Ordinal) ||
+                !String.Equals(file.Extension, suffix, StringComparison.OrdinalIgnoreCase) ||
+                (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length != input.Length) continue;
+            if (Digest(file.FullName) == hash) return file.FullName;
+        }
+        cancel.ThrowIfCancellationRequested();
+        File.Move(temporary, destination);
+        return destination;
+    }
+
     public async Task<Wallpaper> Fetch(Candidate item, bool requireHd, IProgress<string> progress, CancellationToken cancel)
     {
         string address = await Discovery.Resolve(item, cancel).ConfigureAwait(false);
@@ -66,11 +85,7 @@ internal sealed class Acquisition
                 throw new InvalidDataException(String.Format("实际 {0} × {1}，未达到 1920 × 1080。",
                     inspected.Resolution.Width, inspected.Resolution.Height));
             MediaTools.Verify(temporary, cancel);
-            string hash = Digest(temporary);
-            string destination = Path.Combine(folder, "wall-" + hash.Substring(0, 24) + suffix);
-            cancel.ThrowIfCancellationRequested();
-            if (!File.Exists(destination)) File.Move(temporary, destination);
-            else if (Digest(destination) != hash) throw new IOException("目标文件内容不同，已保留原文件。");
+            string destination = Publish(temporary, suffix, cancel);
             return new Wallpaper(destination, title, source, inspected.Resolution, inspected.Duration, inspected.Cover);
         }
         catch

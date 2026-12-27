@@ -35,10 +35,13 @@ internal static class InboxChecks
         catch (InvalidDataException) { rejected = true; }
         Integration.Require(rejected, "unexpected source URL");
         var progress = new Progress<string>();
+        Directory.CreateDirectory(library.Folder);
+        string namedCopy = Path.Combine(library.Folder, "已改名的旧素材.png");
+        File.Copy(original, namedCopy);
         var picture = await storage.Receive(image, "图片", page, true, progress, CancellationToken.None);
         var repeated = await storage.Receive(original, "重复", page, true, progress, CancellationToken.None);
         var movie = await storage.Receive(clip, "视频 · 网站导出版", page, true, progress, CancellationToken.None);
-        Integration.Require(picture.Path == repeated.Path && File.Exists(image) && File.Exists(clip), "deduplication or original lost");
+        Integration.Require(picture.Path == namedCopy && picture.Path == repeated.Path && File.Exists(image) && File.Exists(clip), "deduplication or original lost");
         library.Save(new[] { picture, movie });
         var rows = library.Entries().ToArray();
         Integration.Require(rows.Length == 2 && rows[1][1].Contains("网站导出版") &&
