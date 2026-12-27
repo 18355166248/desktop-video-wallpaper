@@ -1,0 +1,17 @@
+/media/
+/library.tsv
+/*.tmp
+/*.tsv
+/downloads/
+/cache/
+*.exe
+*.dll
+*.pdb
+*.user
+*.suo
+.vs/
+bin/
+obj/
+*.part
+*.log
+.env

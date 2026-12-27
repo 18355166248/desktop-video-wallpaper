@@ -1,0 +1,154 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+internal sealed class Wallpaper
+{
+    public readonly string Path, Name, Source;
+    public readonly Size Resolution;
+    public readonly double Duration;
+    public readonly Bitmap Cover;
+
+    public Wallpaper(string path, string name, string source, Size resolution, double duration, Bitmap cover)
+    {
+        Path = path;
+        Name = name;
+        Source = source;
+        Resolution = resolution;
+        Duration = duration;
+        Cover = cover;
+    }
+}
+
+internal static class MediaTools
+{
+    public static string Find(string exe)
+    {
+        string links = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Microsoft\WinGet\Links", exe);
+        if (File.Exists(links)) return links;
+        foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        {
+            string folder = entry.Trim().Trim('"');
+            if (folder.Length < 3 || folder[1] != ':' || folder[2] != '\\') continue;
+            string path = Path.Combine(folder, exe);
+            if (File.Exists(path)) return path;
+        }
+        throw new FileNotFoundException("找不到本机 " + exe);
+    }
+
+    public static string LocalFile(string file)
+    {
+        string path = Path.GetFullPath(file);
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            new DriveInfo(Path.GetPathRoot(path)).DriveType == DriveType.Network || !File.Exists(path))
+            throw new FileNotFoundException("本地视频不存在或已移走。");
+        return path;
+    }
+
+    private static byte[] ReadOutput(string exe, string arguments, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var info = new ProcessStartInfo {
+            FileName = Find(exe), Arguments = "-v error -protocol_whitelist file " + arguments,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+        };
+        using (var process = Process.Start(info))
+        using (var buffer = new MemoryStream())
+        {
+            try
+            {
+                Task copy = process.StandardOutput.BaseStream.CopyToAsync(buffer);
+                var clock = Stopwatch.StartNew();
+                while (!process.WaitForExit(50))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (clock.Elapsed.TotalSeconds > 15) throw new TimeoutException("读取视频超时。");
+                }
+                copy.GetAwaiter().GetResult();
+                if (process.ExitCode != 0 || buffer.Length == 0)
+                    throw new InvalidDataException("无法读取视频，请检查格式或文件完整性。");
+                return buffer.ToArray();
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(); process.WaitForExit(1500); }
+            }
+        }
+    }
+
+    public static Wallpaper Inspect(string file, string title, string source, CancellationToken cancel)
+    {
+        string path = LocalFile(file);
+        string input = " -i \"" + path + "\" ";
+        string raw = Encoding.UTF8.GetString(ReadOutput("ffprobe.exe",
+            "-select_streams V:0 -show_entries stream=width,height:format=duration -of default=nw=1 " + input, cancel));
+        var values = raw.Split(new[] { '\r','\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Split('=')).Where(pair => pair.Length == 2)
+            .ToDictionary(pair => pair[0], pair => pair[1]);
+        if (!values.ContainsKey("width") || !values.ContainsKey("height"))
+            throw new InvalidDataException("文件中没有视频轨道。");
+        Size size = new Size(int.Parse(values["width"]), int.Parse(values["height"]));
+        double seconds = 0;
+        if (values.ContainsKey("duration"))
+            double.TryParse(values["duration"], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds);
+        string seek = seconds > 1 ? "-ss 0.5 " : "";
+        byte[] jpeg = ReadOutput("ffmpeg.exe", "-nostdin -threads 2 -filter_threads 1 " + seek + input +
+            "-map 0:V:0 -an -vf scale=560:316:force_original_aspect_ratio=increase:reset_sar=1,crop=560:316 " +
+            "-frames:v 1 -threads 1 -c:v mjpeg -q:v 3 -f image2pipe pipe:1", cancel);
+        using (var bytes = new MemoryStream(jpeg))
+        using (var image = Image.FromStream(bytes))
+            return new Wallpaper(path, title, source, size, seconds, new Bitmap(image));
+    }
+}
+
+internal sealed class Library
+{
+    public readonly string Folder;
+    private readonly string catalog;
+
+    public Library(string root)
+    {
+        Folder = Path.Combine(root, "media");
+        catalog = Path.Combine(root, "library.tsv");
+    }
+
+    public IEnumerable<string[]> Entries()
+    {
+        if (!File.Exists(catalog)) yield break;
+        foreach (var line in File.ReadLines(catalog, Encoding.UTF8).Skip(1))
+        {
+            var fields = line.Split('\t');
+            if (fields.Length < 3) throw new InvalidDataException("壁纸目录格式错误。");
+            if (!Path.IsPathRooted(fields[0])) fields[0] = Path.Combine(Folder, fields[0]);
+            yield return fields;
+        }
+    }
+
+    public void Save(IEnumerable<Wallpaper> collection)
+    {
+        var lines = new List<string> { "文件\t名称\t来源页面\t宽度\t高度\t时长（秒）" };
+        foreach (Wallpaper item in collection)
+        {
+            string path = String.Equals(Path.GetDirectoryName(item.Path), Folder, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(item.Path) : item.Path;
+            lines.Add(String.Join("\t", path, item.Name, item.Source, item.Resolution.Width.ToString(),
+                item.Resolution.Height.ToString(), item.Duration.ToString("0.###", CultureInfo.InvariantCulture)));
+        }
+        string temp = catalog + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllLines(temp, lines, new UTF8Encoding(true));
+            if (File.Exists(catalog)) File.Replace(temp, catalog, null);
+            else File.Move(temp, catalog);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+}
