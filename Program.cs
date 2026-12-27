@@ -48,7 +48,7 @@ internal sealed class Controller : Form
 
     public Controller(string initialPath)
     {
-        Text = "桌面视频壁纸";
+        Text = "桌面壁纸";
         BackColor = Paper;
         Font = new Font("Microsoft YaHei UI", 10);
         AutoScaleMode = AutoScaleMode.None;
@@ -60,8 +60,8 @@ internal sealed class Controller : Form
         scale = Math.Min(scale, Math.Min(area.Width / 880f, area.Height / 450f));
         ClientSize = new Size(U(846), U(576));
         var title = Caption("本地壁纸库", 24, 15, 330, 36, 18, true, Ink);
-        summary = Caption("正在读取视频…", 26, 55, 620, 24, 10, false, Muted);
-        import = ActionButton("＋  导入视频", 676, 25, 144, true);
+        summary = Caption("正在读取壁纸…", 26, 55, 620, 24, 10, false, Muted);
+        import = ActionButton("＋  本地导入", 676, 25, 144, true);
         import.Click += delegate { Browse(); };
         rows.Location = new Point(U(22), U(91));
         rows.Width = U(824);
@@ -137,9 +137,10 @@ internal sealed class Controller : Form
         buttons.Clear();
         while (rows.Controls.Count != 0) rows.Controls[0].Dispose();
         int hd = items.Count(i => i.Resolution.Width >= 1920 && i.Resolution.Height >= 1080);
-        summary.Text = String.Format("{0} 个视频   ·   {1} 个达到 1080p   ·   点击缩略图或名称即可切换", items.Count, hd);
+        int images = items.Count(i => i.IsImage);
+        summary.Text = String.Format("{0} 张图片   ·   {1} 个视频   ·   {2} 项达到 1080p   ·   点击缩略图切换", images, items.Count - images, hd);
         foreach (Wallpaper item in items) BuildRow(item);
-        if (items.Count == 0) rows.Controls.Add(Caption("导入本地视频后，即可在这里预览和切换。", 0, 0, 720, 110, 11, false, Muted));
+        if (items.Count == 0) rows.Controls.Add(Caption("导入图片或视频后，点击缩略图即可应用到主屏。", 0, 0, 720, 110, 11, false, Muted));
         LayoutRows(center);
         rows.ResumeLayout(true);
         RefreshState();
@@ -151,8 +152,9 @@ internal sealed class Controller : Form
             Margin = new Padding(0,0,0,U(10)), Cursor = Cursors.Hand };
         var image = new PictureBox { Image = item.Cover, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Paper };
         image.SetBounds(U(10), U(10), U(184), U(104));
-        string info = item.Cover == null ? "文件不可用" : String.Format("{0} × {1}     ·     {2:0.#} 秒",
-            item.Resolution.Width, item.Resolution.Height, item.Duration);
+        string type = item.IsImage ? "图片" : "视频    ·    " + item.Duration.ToString("0.#") + " 秒";
+        string info = item.Cover == null ? "文件不可用" : String.Format("{0} × {1}     ·     {2}",
+            item.Resolution.Width, item.Resolution.Height, type);
         var label = Caption(item.Name, 214, 15, 415, 33, 13, true, Ink);
         var metadata = Caption(info, 215, 50, 417, 26, 10.5f, false, Muted);
         var source = Caption(item.Source.Length == 0 ? "本地文件" : "哲风壁纸  ·  查看来源 ↗", 215, 81, 420, 26, 9.5f, false,
@@ -177,7 +179,7 @@ internal sealed class Controller : Form
         }
         else { tips.SetToolTip(source, item.Path); source.Click += delegate { SelectItem(item); }; }
         remove.Click += delegate { Remove(item); };
-        tips.SetToolTip(remove, "仅移除记录，保留视频文件");
+        tips.SetToolTip(remove, "仅移除记录，保留本地文件");
         row.Controls.AddRange(new Control[] { image, label, metadata, source, apply, remove });
         rows.Controls.Add(row);
     }
@@ -215,8 +217,10 @@ internal sealed class Controller : Form
     private async void Browse()
     {
         using (var dialog = new OpenFileDialog {
-            Title = "导入本地视频", InitialDirectory = library.Folder, Multiselect = true, RestoreDirectory = true,
-            Filter = "视频文件|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.ts|所有文件|*.*"
+            Title = "导入图片或视频", InitialDirectory = Directory.Exists(library.Folder) ? library.Folder : "",
+            Multiselect = true, RestoreDirectory = true,
+            Filter = "图片和视频|" + MediaTools.Pictures + ";" + MediaTools.Videos +
+                     "|静态图片|" + MediaTools.Pictures + "|视频|" + MediaTools.Videos
         })
         {
             if (dialog.ShowDialog(this) == DialogResult.OK) await ImportFiles(dialog.FileNames);
@@ -274,6 +278,7 @@ internal sealed class Controller : Form
     private void SelectItem(Wallpaper item)
     {
         if (busy) return;
+        if (item.Cover == null) { ShowMessage("请重新导入此文件。"); return; }
         until = DateTime.MinValue;
         try { player.Select(item); }
         catch (Exception error) { ShowMessage(error.Message); }
@@ -308,16 +313,17 @@ internal sealed class Controller : Form
         import.Enabled = !busy;
         stop.Enabled = player.Active != null || player.Loading != null;
         now.Text = player.Loading != null ? "正在加载    " + player.Loading.Name :
-            player.Active == null ? "未播放" : "正在播放    " + player.Active.Name;
-        string output = player.Active == null ? "主屏播放   ·   静音循环   ·   关闭窗口后恢复桌面" :
+            player.Active == null ? "未应用壁纸" : (player.Active.IsImage ? "正在显示    " : "正在播放    ") + player.Active.Name;
+        string output = player.Active == null ? "仅用于主屏   ·   视频静音循环   ·   关闭窗口后恢复桌面" :
+            player.Active.IsImage ? String.Format("主屏输出  {0} × {1}    ·    静态图片", player.Output.Width, player.Output.Height) :
             String.Format("主屏输出  {0} × {1}    ·    {2}    ·    静音循环", player.Output.Width, player.Output.Height,
                 player.Rate > 0 ? player.Rate.ToString("0.0") + " 帧/秒" : "正在统计帧率");
-        details.Text = busy ? "正在读取视频信息…" : DateTime.UtcNow < until ? message : output;
+        details.Text = busy ? "正在读取壁纸信息…" : DateTime.UtcNow < until ? message : output;
         foreach (var pair in buttons)
         {
             bool active = pair.Key == player.Active;
             var button = pair.Value;
-            button.Text = active ? "播放中" : pair.Key == player.Loading ? "加载中" : "应用壁纸";
+            button.Text = active ? (pair.Key.IsImage ? "显示中" : "播放中") : pair.Key == player.Loading ? "加载中" : "应用壁纸";
             button.BackColor = active ? Accent : Color.White;
             button.ForeColor = active ? Color.White : Accent;
             button.FlatAppearance.BorderColor = active ? Accent : Color.FromArgb(197, 210, 216);

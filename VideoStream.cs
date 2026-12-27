@@ -13,6 +13,7 @@ internal sealed class VideoStream : IDisposable
     private readonly SafeFileHandle job;
     private readonly Thread reader;
     private readonly Action notify;
+    private readonly bool single;
     private readonly ManualResetEvent interrupt = new ManualResetEvent(false);
     public const int FrameRate = 24;
     private volatile bool closing;
@@ -20,22 +21,26 @@ internal sealed class VideoStream : IDisposable
     private bool started, pending;
     private byte[] filling, queued, displayed;
 
-    public VideoStream(string file, Size size, Action onFrame)
+    public VideoStream(string file, Size size, bool still, Action onFrame)
     {
         notify = onFrame;
+        single = still;
         int bytes = checked(size.Width * size.Height * 4);
         filling = new byte[bytes];
-        queued = new byte[bytes];
-        displayed = new byte[bytes];
+        if (!single)
+        {
+            queued = new byte[bytes];
+            displayed = new byte[bytes];
+        }
         string dimensions = size.Width + ":" + size.Height;
-        string filters = "fps=" + FrameRate + ",scale=" + dimensions +
+        string filters = (single ? "" : "fps=" + FrameRate + ",") + "scale=" + dimensions +
             ":force_original_aspect_ratio=increase:reset_sar=1:flags=bilinear,crop=" + dimensions;
         decoder.StartInfo = new ProcessStartInfo {
             FileName = MediaTools.Find("ffmpeg.exe"),
             Arguments = "-hide_banner -loglevel error -nostdin -filter_threads 3 -threads 3 " +
-                "-stream_loop -1 -protocol_whitelist file -i \"" + file + "\" " +
+                (single ? "" : "-stream_loop -1 ") + "-protocol_whitelist file -i \"" + file + "\" " +
                 "-map 0:V:0 -an -sn -dn -vf " + filters +
-                " -threads 1 -pix_fmt bgr0 -f rawvideo pipe:1",
+                (single ? " -frames:v 1" : "") + " -threads 1 -pix_fmt bgr0 -f rawvideo pipe:1",
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
         };
         reader = new Thread(ReadFrames) { IsBackground = true, Name = "Video frames" };
@@ -88,6 +93,7 @@ internal sealed class VideoStream : IDisposable
                     pending = true;
                 }
                 if (signal && !closing) notify();
+                if (single) return;
             }
         }
         catch (IOException) { }
@@ -101,7 +107,7 @@ internal sealed class VideoStream : IDisposable
         {
             if (!pending)
             {
-                if (ended) throw new InvalidDataException("无法继续解码，请检查视频是否损坏或格式是否受支持。");
+                if (ended) throw new InvalidDataException("无法继续解码，请检查文件是否损坏或格式是否受支持。");
                 return null;
             }
             byte[] spare = displayed;

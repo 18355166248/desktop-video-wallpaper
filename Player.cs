@@ -25,7 +25,7 @@ internal sealed class Player : IDisposable
         if (item == Active) return;
         string path = MediaTools.LocalFile(item.Path);
         if (layer == null) screen = Screen.PrimaryScreen.Bounds;
-        next = new VideoStream(path, screen.Size, notify);
+        next = new VideoStream(path, screen.Size, item.IsImage, notify);
         Loading = item;
         wait.Restart();
     }
@@ -52,10 +52,11 @@ internal sealed class Player : IDisposable
                 if (first != null)
                 {
                     if (layer == null) layer = new DesktopLayer(screen, screen.Size);
-                    layer.Present(first);
+                    layer.Present(first, Loading.IsImage);
                     if (current != null) current.Dispose();
-                    current = next;
                     Active = Loading;
+                    current = Active.IsImage ? null : next;
+                    if (Active.IsImage) next.Dispose();
                     next = null;
                     Loading = null;
                     Rate = frames = 0;
@@ -64,12 +65,12 @@ internal sealed class Player : IDisposable
                     sampling.Restart();
                     return;
                 }
-                if (wait.Elapsed.TotalSeconds > 12) throw new TimeoutException("加载视频超时。");
+                if (wait.Elapsed.TotalSeconds > 12) throw new TimeoutException("加载壁纸超时。");
             }
             catch
             {
                 CancelNext();
-                if (current == null) Stop();
+                if (Active == null) Stop();
                 throw;
             }
         }
@@ -79,7 +80,7 @@ internal sealed class Player : IDisposable
             byte[] frame = current.NextFrame();
             if (frame != null)
             {
-                layer.Present(frame);
+                layer.Present(frame, false);
                 idle.Restart();
                 frames++;
                 Drawn++;

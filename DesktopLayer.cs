@@ -16,6 +16,7 @@ internal sealed class DesktopLayer : NativeWindow, IDisposable
     private BitmapInfo header;
     private const int EraseBackground = 0x14, HitTest = 0x84, HitTransparent = -1;
     private bool shown;
+    private byte[] still;
 
     public DesktopLayer(Rectangle bounds, Size frameSize)
     {
@@ -86,7 +87,7 @@ internal sealed class DesktopLayer : NativeWindow, IDisposable
             Screen.PrimaryScreen.Bounds == screen;
     }
 
-    public void Present(byte[] frame)
+    public void Present(byte[] frame, bool keep)
     {
         if (Handle == IntPtr.Zero) throw new InvalidOperationException("桌面窗口已关闭。");
         if (!shown)
@@ -95,13 +96,19 @@ internal sealed class DesktopLayer : NativeWindow, IDisposable
                 throw new InvalidOperationException("桌面层级已变化，播放已停止。");
             shown = true;
         }
+        Draw(frame);
+        still = keep ? frame : null;
+    }
+
+    private void Draw(byte[] frame)
+    {
         IntPtr dc = GetDC(Handle);
         if (dc == IntPtr.Zero)
             throw new InvalidOperationException("无法获取绘图上下文。");
         try
         {
             if (!PaintFrame(dc, frame))
-                throw new InvalidOperationException("视频帧绘制失败。");
+                throw new InvalidOperationException("画面绘制失败。");
         }
         finally { ReleaseDC(Handle, dc); }
     }
@@ -120,11 +127,20 @@ internal sealed class DesktopLayer : NativeWindow, IDisposable
             message.Result = new IntPtr(message.Msg == EraseBackground ? 1 : HitTransparent);
             return;
         }
+        if (message.Msg == 0x0F && still != null)
+        {
+            PaintData paint;
+            IntPtr dc = BeginPaint(Handle, out paint);
+            try { if (dc != IntPtr.Zero) PaintFrame(dc, still); }
+            finally { EndPaint(Handle, ref paint); }
+            return;
+        }
         base.WndProc(ref message);
     }
 
     public void Dispose()
     {
+        still = null;
         if (Handle != IntPtr.Zero) DestroyHandle();
     }
 
@@ -139,6 +155,11 @@ internal sealed class DesktopLayer : NativeWindow, IDisposable
         public int Compression, ImageSize, XResolution, YResolution, Colors, Important;
     }
 
+    // PAINTSTRUCT 在 x64 上占 72 字节，内容仅传给 EndPaint。
+    [StructLayout(LayoutKind.Sequential, Size = 72)]
+    private struct PaintData { }
+    [DllImport("user32")] private static extern IntPtr BeginPaint(IntPtr hwnd, out PaintData paint);
+    [DllImport("user32")] private static extern bool EndPaint(IntPtr hwnd, ref PaintData paint);
     [DllImport("user32")] private static extern IntPtr GetShellWindow();
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string text);
     [DllImport("user32")] private static extern int GetWindowLong(IntPtr hwnd, int index);

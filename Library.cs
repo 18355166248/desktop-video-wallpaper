@@ -15,6 +15,7 @@ internal sealed class Wallpaper
     public readonly Size Resolution;
     public readonly double Duration;
     public readonly Bitmap Cover;
+    public bool IsImage { get { return MediaTools.IsImage(Path); } }
 
     public Wallpaper(string path, string name, string source, Size resolution, double duration, Bitmap cover)
     {
@@ -29,6 +30,19 @@ internal sealed class Wallpaper
 
 internal static class MediaTools
 {
+    public const string Pictures = "*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.tif;*.tiff;*.avif;*.gif";
+    public const string Videos = "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.ts;*.ogv";
+    private static readonly HashSet<string> Images = Extensions(Pictures);
+    private static readonly HashSet<string> Movies = Extensions(Videos);
+
+    private static HashSet<string> Extensions(string formats)
+    {
+        return new HashSet<string>(formats.Split(';').Select(x => x.Substring(1)), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static bool IsImage(string path) { return Images.Contains(Path.GetExtension(path)); }
+    public static bool Supported(string path) { return IsImage(path) || Movies.Contains(Path.GetExtension(path)); }
+
     public static string Find(string exe)
     {
         string links = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -49,7 +63,8 @@ internal static class MediaTools
         string path = Path.GetFullPath(file);
         if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
             new DriveInfo(Path.GetPathRoot(path)).DriveType == DriveType.Network || !File.Exists(path))
-            throw new FileNotFoundException("本地视频不存在或已移走。");
+            throw new FileNotFoundException("本地文件不存在或已移走。");
+        if (!Supported(path)) throw new InvalidDataException("不支持此文件类型，请选择图片或视频。");
         return path;
     }
 
@@ -70,11 +85,11 @@ internal static class MediaTools
                 while (!process.WaitForExit(50))
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (clock.Elapsed.TotalSeconds > 15) throw new TimeoutException("读取视频超时。");
+                    if (clock.Elapsed.TotalSeconds > 15) throw new TimeoutException("读取文件超时。");
                 }
                 copy.GetAwaiter().GetResult();
                 if (process.ExitCode != 0 || buffer.Length == 0)
-                    throw new InvalidDataException("无法读取视频，请检查格式或文件完整性。");
+                    throw new InvalidDataException("无法读取媒体，请检查格式或文件完整性。");
                 return buffer.ToArray();
             }
             finally
@@ -94,11 +109,13 @@ internal static class MediaTools
             .Select(s => s.Split('=')).Where(pair => pair.Length == 2)
             .ToDictionary(pair => pair[0], pair => pair[1]);
         if (!values.ContainsKey("width") || !values.ContainsKey("height"))
-            throw new InvalidDataException("文件中没有视频轨道。");
+            throw new InvalidDataException("未检测到可用的图像或视频。");
         Size size = new Size(int.Parse(values["width"]), int.Parse(values["height"]));
         double seconds = 0;
-        if (values.ContainsKey("duration"))
+        if (!IsImage(path) && values.ContainsKey("duration"))
             double.TryParse(values["duration"], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds);
+        if (size.Width < 1 || size.Height < 1 || (long)size.Width * size.Height > 100000000)
+            throw new InvalidDataException("图像尺寸无效或超过一亿像素。");
         string seek = seconds > 1 ? "-ss 0.5 " : "";
         byte[] jpeg = ReadOutput("ffmpeg.exe", "-nostdin -threads 2 -filter_threads 1 " + seek + input +
             "-map 0:V:0 -an -vf scale=560:316:force_original_aspect_ratio=increase:reset_sar=1,crop=560:316 " +
