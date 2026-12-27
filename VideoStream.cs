@@ -38,7 +38,7 @@ internal sealed class VideoStream : IDisposable
         decoder.StartInfo = new ProcessStartInfo {
             FileName = MediaTools.Find("ffmpeg.exe"),
             Arguments = "-hide_banner -loglevel error -nostdin -filter_threads 3 -threads 3 " +
-                (single ? "" : "-stream_loop -1 ") + "-protocol_whitelist file -i \"" + file + "\" " +
+                (single ? "" : "-stream_loop -1 ") + "-protocol_whitelist file -format_whitelist " + MediaTools.Formats + " -i \"" + file + "\" " +
                 "-map 0:V:0 -an -sn -dn -vf " + filters +
                 (single ? " -frames:v 1" : "") + " -threads 1 -pix_fmt bgr0 -f rawvideo pipe:1",
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true

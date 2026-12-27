@@ -118,8 +118,14 @@ internal static class Integration
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Contains("--online"))
+        {
+            try { NetworkChecks.Run().GetAwaiter().GetResult(); }
+            catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+            return;
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Require(Layer() == IntPtr.Zero, "Stop wallpaper playback before running desktop tests.");

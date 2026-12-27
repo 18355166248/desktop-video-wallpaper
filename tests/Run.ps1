@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$Online)
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $case = Join-Path ([IO.Path]::GetTempPath()) ('WallpaperTests-' + [Guid]::NewGuid().ToString('N'))
@@ -6,14 +7,14 @@ $null = New-Item -ItemType Directory -Path $case
 Push-Location -LiteralPath $case
 try {
     $source = Get-ChildItem -LiteralPath $root,$PSScriptRoot -File -Filter '*.cs'
-    & $compiler /nologo /warn:4 /warnaserror+ /platform:x64 /optimize+ /main:Integration /out:Tests.exe "/win32manifest:$root\app.manifest" /r:System.Management.dll $source.FullName
+    & $compiler /nologo /warn:4 /warnaserror+ /platform:x64 /optimize+ /main:Integration /out:Tests.exe "/win32manifest:$root\app.manifest" /r:System.Management.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll $source.FullName
     if ($LASTEXITCODE) { throw 'Test build failed' }
     ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=0x16477e:size=1920x1080:duration=1' -frames:v 1 -threads 1 '蓝色 样本.png'
     if ($LASTEXITCODE) { throw 'Cannot prepare image' }
     ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=0x31465b:size=1920x1080:rate=24:duration=2' -f lavfi -i 'sine=frequency=400:duration=2' -vf "drawbox=x=0:y=0:w=iw:h=ih:color=0x654032:t=fill:enable='gte(t,1)'" -threads 2 -c:v libx264 -preset ultrafast -c:a aac demo.mp4
     if ($LASTEXITCODE) { throw 'Cannot prepare video' }
     Set-Content -LiteralPath invalid.jpg -Value invalid
-    & .\Tests.exe
+    if ($Online) { & .\Tests.exe --online } else { & .\Tests.exe }
     if ($LASTEXITCODE) { throw 'Integration tests failed' }
 } finally {
     Pop-Location

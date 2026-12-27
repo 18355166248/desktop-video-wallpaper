@@ -68,11 +68,12 @@ internal static class MediaTools
         return path;
     }
 
-    private static byte[] ReadOutput(string exe, string arguments, CancellationToken cancel)
+    private static byte[] ReadOutput(string exe, string arguments, int timeout, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo {
-            FileName = Find(exe), Arguments = "-v error -protocol_whitelist file " + arguments,
+            FileName = Find(exe), Arguments = "-v error -protocol_whitelist file " +
+                "-format_whitelist " + Formats + " " + arguments,
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
         };
         using (var process = Process.Start(info))
@@ -85,7 +86,7 @@ internal static class MediaTools
                 while (!process.WaitForExit(50))
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (clock.Elapsed.TotalSeconds > 15) throw new TimeoutException("读取文件超时。");
+                    if (clock.Elapsed.TotalSeconds > timeout) throw new TimeoutException("读取文件超时。");
                 }
                 copy.GetAwaiter().GetResult();
                 if (process.ExitCode != 0 || buffer.Length == 0)
@@ -99,12 +100,23 @@ internal static class MediaTools
         }
     }
 
+    internal const string Formats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,mpegts,ogg," +
+        "image2,jpeg_pipe,png_pipe,bmp_pipe,webp_pipe,tiff_pipe,gif,apng,avif";
+
+    public static void Verify(string path, CancellationToken cancel)
+    {
+        string args = "-xerror -nostdin -threads 3 -i \"" + path + "\" -map 0:V:0 -an -sn -dn " +
+            "-fps_mode passthrough -progress pipe:1 -nostats -f null -";
+        string log = Encoding.ASCII.GetString(ReadOutput("ffmpeg.exe", args, 300, cancel));
+        if (!log.Contains("progress=end")) throw new InvalidDataException("媒体未能完整解码。");
+    }
+
     public static Wallpaper Inspect(string file, string title, string source, CancellationToken cancel)
     {
         string path = LocalFile(file);
         string input = " -i \"" + path + "\" ";
         string raw = Encoding.UTF8.GetString(ReadOutput("ffprobe.exe",
-            "-select_streams V:0 -show_entries stream=width,height:format=duration -of default=nw=1 " + input, cancel));
+            "-select_streams V:0 -show_entries stream=width,height:format=duration -of default=nw=1 " + input, 20, cancel));
         var values = raw.Split(new[] { '\r','\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(s => s.Split('=')).Where(pair => pair.Length == 2)
             .ToDictionary(pair => pair[0], pair => pair[1]);
@@ -119,7 +131,7 @@ internal static class MediaTools
         string seek = seconds > 1 ? "-ss 0.5 " : "";
         byte[] jpeg = ReadOutput("ffmpeg.exe", "-nostdin -threads 2 -filter_threads 1 " + seek + input +
             "-map 0:V:0 -an -vf scale=560:316:force_original_aspect_ratio=increase:reset_sar=1,crop=560:316 " +
-            "-frames:v 1 -threads 1 -c:v mjpeg -q:v 3 -f image2pipe pipe:1", cancel);
+            "-frames:v 1 -threads 1 -c:v mjpeg -q:v 3 -f image2pipe pipe:1", 20, cancel);
         using (var bytes = new MemoryStream(jpeg))
         using (var image = Image.FromStream(bytes))
             return new Wallpaper(path, title, source, size, seconds, new Bitmap(image));
@@ -156,7 +168,8 @@ internal sealed class Library
         {
             string path = String.Equals(Path.GetDirectoryName(item.Path), Folder, StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileName(item.Path) : item.Path;
-            lines.Add(String.Join("\t", path, item.Name, item.Source, item.Resolution.Width.ToString(),
+            lines.Add(String.Join("\t", path, item.Name.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '),
+                item.Source, item.Resolution.Width.ToString(),
                 item.Resolution.Height.ToString(), item.Duration.ToString("0.###", CultureInfo.InvariantCulture)));
         }
         string temp = catalog + "." + Guid.NewGuid().ToString("N") + ".tmp";
