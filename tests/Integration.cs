@@ -12,6 +12,8 @@ using System.Windows.Forms;
 internal static class Integration
 {
     [DllImport("user32")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int process);
+    [DllImport("user32")] private static extern bool DestroyWindow(IntPtr h);
     [DllImport("user32", CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string caption);
     [DllImport("user32")] private static extern IntPtr GetWindow(IntPtr h, int cmd);
     [DllImport("user32")] private static extern bool GetWindowRect(IntPtr h, out Rect rect);
@@ -73,6 +75,14 @@ internal static class Integration
 
     private static readonly string Channel = @"Local\Yinglan.Tests." + Guid.NewGuid().ToString("N");
 
+    private static void LoseTestLayer(IntPtr h)
+    {
+        int owner;
+        GetWindowThreadProcessId(h, out owner);
+        Require(h != IntPtr.Zero && owner == Process.GetCurrentProcess().Id && h == Layer(), "unexpected layer");
+        Require(DestroyWindow(h), "remove test layer");
+    }
+
     private static async Task VerifyBackground(Controller panel, IntPtr h)
     {
         ((Button)panel.Controls["close"]).PerformClick();
@@ -85,9 +95,13 @@ internal static class Integration
         Require(DecoderCount() == 1 && Layer() == h, "reopen restarted player");
         panel.Close();
         Require(!panel.Visible, "return to tray");
+        LoseTestLayer(h);
+        await Until(() => Layer() != IntPtr.Zero && Layer() != h, "hidden layer did not reconnect");
+        await Until(() => Pixel() != 0 && Pixel() != uint.MaxValue, "no video after reconnect");
+        Require(!panel.Visible && DecoderCount() == 1, "reconnect duplicated player");
         panel.TrayMenu.Items["open"].PerformClick();
-        Require(panel.Visible && Layer() == h, "tray open");
-        Console.WriteLine("PASS close to tray, hidden motion, single instance, reopen");
+        Require(panel.Visible && Layer() != IntPtr.Zero, "tray open");
+        Console.WriteLine("PASS close to tray, hidden motion, single instance, layer recovery, reopen");
     }
 
     private static async Task Verify(Controller panel)
@@ -209,9 +223,13 @@ internal static class Integration
                 {
                     await Verify(panel);
                     panel.Close();
+                    LoseTestLayer(Layer());
+                    await Task.Delay(600);
                     panel.TrayMenu.Items["stop"].PerformClick();
+                    await Task.Delay(1500);
                     Require(!panel.Visible && Layer() == IntPtr.Zero && DecoderCount() == 0, "tray stop");
                     panel.TrayMenu.Items["open"].PerformClick();
+                    Console.WriteLine("PASS stop during recovery");
                     await InboxChecks.Run();
                     await panel.ImportFiles(new[] { "demo.mp4" });
                     Click(panel, "应用到主屏");

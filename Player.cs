@@ -10,7 +10,8 @@ internal sealed class Player : IDisposable
     private VideoStream current, next;
     private DesktopLayer layer;
     private Rectangle screen;
-    private int frames;
+    private int frames, retry;
+    internal bool Recovering { get { return retry > 0; } }
     public Wallpaper Active { get; private set; }
     public Wallpaper Loading { get; private set; }
     public double Rate { get; private set; }
@@ -23,6 +24,11 @@ internal sealed class Player : IDisposable
     {
         CancelNext();
         if (item == Active) return;
+        Load(item);
+    }
+
+    private void Load(Wallpaper item)
+    {
         string path = MediaTools.LocalFile(item.Path);
         if (layer == null) screen = Screen.PrimaryScreen.Bounds;
         next = new VideoStream(path, screen.Size, item.IsImage, notify);
@@ -33,16 +39,51 @@ internal sealed class Player : IDisposable
     internal void CancelNext()
     {
         if (next != null) next.Dispose();
+        if (Active == null && layer != null)
+        {
+            layer.Dispose();
+            layer = null;
+        }
         next = null;
         Loading = null;
+        retry = 0;
+    }
+
+    private void RecoverLayer()
+    {
+        var item = Loading ?? Active;
+        int attempt = retry + 1;
+        Stop();
+        if (item == null) return;
+        if (attempt > 5) throw new InvalidOperationException("未能重新连接主屏，请在桌面就绪后重新应用。");
+        Loading = item;
+        retry = attempt;
+        wait.Restart();
+    }
+
+    private void Reconnect()
+    {
+        if (wait.ElapsedMilliseconds < (1000 << (retry - 1))) return;
+        screen = Screen.PrimaryScreen.Bounds;
+        // 先确认图标层与背景层已就绪，桌面不可用时不启动解码器。
+        try { layer = new DesktopLayer(screen, screen.Size); }
+        catch (InvalidOperationException) { RecoverLayer(); return; }
+        catch (System.ComponentModel.Win32Exception) { RecoverLayer(); return; }
+        try { Load(Loading); }
+        catch { Stop(); throw; }
     }
 
     public void Update(bool check)
     {
-        if (layer != null && check && !layer.IsIntact())
+        if (layer != null && (check || layer.Handle == IntPtr.Zero) && !layer.IsIntact())
         {
-            Stop();
-            throw new InvalidOperationException("主屏或桌面层级已变化，请重新播放。");
+            RecoverLayer();
+            return;
+        }
+        if (Recovering && next == null)
+        {
+            if (check) Reconnect();
+            return;
         }
         if (next != null)
         {
@@ -59,6 +100,7 @@ internal sealed class Player : IDisposable
                     if (Active.IsImage) next.Dispose();
                     next = null;
                     Loading = null;
+                    retry = 0;
                     Rate = frames = 0;
                     Drawn = 1;
                     idle.Restart();
@@ -69,6 +111,11 @@ internal sealed class Player : IDisposable
             }
             catch
             {
+                if (layer != null && !layer.IsIntact())
+                {
+                    RecoverLayer();
+                    return;
+                }
                 CancelNext();
                 if (Active == null) Stop();
                 throw;
@@ -93,7 +140,12 @@ internal sealed class Player : IDisposable
                 sampling.Restart();
             }
         }
-        catch { Stop(); throw; }
+        catch
+        {
+            if (!layer.IsIntact()) { RecoverLayer(); return; }
+            Stop();
+            throw;
+        }
     }
 
     public void Stop()

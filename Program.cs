@@ -254,6 +254,7 @@ internal sealed partial class Controller : PanelForm
         UpdateSelection();
         now.Text = SettingImage ? "正在设置系统壁纸…" :
             SystemVisible ? "系统壁纸    " + pinned.Title :
+            player.Recovering ? "正在重新连接桌面…" :
             player.Loading != null ? "正在加载    " + player.Loading.Name :
             player.Active == null ? "未应用壁纸" : (player.Active.IsImage ? "正在显示    " : "正在播放    ") + player.Active.Name;
         string output = SystemVisible ? "主屏图片由 Windows 显示   ·   退出后保留" :
