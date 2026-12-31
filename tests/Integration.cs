@@ -127,8 +127,11 @@ internal static class Integration
         await Until(() => picture.Image == video.Cover, "preview timeout");
         Require(DecoderCount() == 0 && Layer() == IntPtr.Zero, "preview cleanup");
         list.SelectedItem = image;
-        Click(panel, "应用到主屏");
-        await Until(() => Children(panel).Any(c => c.Text == "已应用"), "apply picture");
+        Require(Children(panel).OfType<Button>().Any(c => c.Text == "设为系统壁纸" && c.Enabled),
+            "missing default image action");
+        await WallpaperChecks.PrepareOnly(image);
+        Click(panel, "临时显示");
+        await Until(() => Children(panel).Any(c => c.Text == "临时显示中"), "temporary picture");
         Require(store.Entries().Count() == 2 && store.Entries().First()[3] == "1920", "mixed library or duplicates");
         var h = Layer();
         Rect rect;
@@ -171,7 +174,7 @@ internal static class Integration
         await panel.ImportFiles(new[] { "missing.mp4", "invalid.jpg" });
         Require(store.Entries().Count() == 2 && DecoderCount() == 1, "failed import disturbed playback");
         list.SelectedItem = image;
-        Click(panel, "应用到主屏");
+        Click(panel, "临时显示");
         await Until(() => Pixel() == still, "return to image");
         Require(DecoderCount() == 0, "video process remained");
         Click(panel, "停止并恢复");

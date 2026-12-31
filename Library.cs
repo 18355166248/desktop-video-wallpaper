@@ -104,6 +104,17 @@ internal static class MediaTools
     internal const string Formats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,mpegts,ogg," +
         "image2,jpeg_pipe,png_pipe,bmp_pipe,webp_pipe,tiff_pipe,gif,apng,avif";
 
+    internal static byte[] DesktopImage(string file, Size size, CancellationToken cancel)
+    {
+        string path = LocalFile(file);
+        if (!IsImage(path)) throw new InvalidDataException("系统壁纸只接受图片。");
+        string dimensions = size.Width + ":" + size.Height;
+        string args = "-nostdin -threads 2 -filter_threads 2 -i \"" + path + "\" -map 0:V:0 -an -vf scale=" +
+            dimensions + ":force_original_aspect_ratio=increase:reset_sar=1:flags=lanczos,crop=" + dimensions +
+            " -frames:v 1 -threads 1 -pix_fmt rgb24 -c:v png -compression_level 3 -f image2pipe pipe:1";
+        return ReadOutput("ffmpeg.exe", args, 30, cancel);
+    }
+
     public static void Verify(string path, CancellationToken cancel)
     {
         string args = "-xerror -nostdin -threads 3 -i \"" + path + "\" -map 0:V:0 -an -sn -dn " +

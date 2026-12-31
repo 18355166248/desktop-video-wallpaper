@@ -70,13 +70,14 @@ internal sealed partial class Controller : PanelForm
         import.Click += delegate { Browse(); };
         stop = ActionButton("停止并恢复", 676, 23, 144, false);
         stop.Symbol = "stop";
-        stop.Click += delegate { StopPlayback(); ShowMessage("已停止，桌面已恢复。"); };
+        stop.Click += delegate { StopOrRestore(); };
         now = Caption("", 25, 13, 640, 31, 12, true, Ink);
         details = Caption("", 26, 47, 640, 26, 9.5f, false, Muted);
         footer.Controls.AddRange(new Control[] { now, details, stop });
         player = new Player(Notify);
         SetupPreview();
         SetupBackground(instance);
+        Activated += delegate { if (!busy && !exiting) ReadSystemWallpaper(); };
         RefreshState();
         Shown += async delegate {
             timer.Start();
@@ -112,7 +113,8 @@ internal sealed partial class Controller : PanelForm
         catch (Exception error) { ShowMessage(error.Message); }
         finally { busy = false; }
         if (exiting) return;
-        Rebuild(null);
+        ReadSystemWallpaper();
+        Rebuild(items.FirstOrDefault(CurrentImage));
         if (!String.IsNullOrWhiteSpace(initialPath)) await ImportFiles(new[] { initialPath });
     }
 
@@ -194,7 +196,7 @@ internal sealed partial class Controller : PanelForm
 
     private void Remove(Wallpaper item)
     {
-        if (busy) return;
+        if (busy || SettingImage) return;
         try { library.Save(items.Where(i => i != item)); }
         catch (Exception error) { ShowMessage(error.Message); return; }
         if (item == player.Active) StopPlayback();
@@ -207,7 +209,7 @@ internal sealed partial class Controller : PanelForm
 
     private void ApplyItem(Wallpaper item)
     {
-        if (busy || item == null) return;
+        if (busy || SettingImage || item == null) return;
         StopPreview();
         if (item.Cover == null) { ShowMessage("请重新导入此文件。"); return; }
         until = DateTime.MinValue;
@@ -243,18 +245,23 @@ internal sealed partial class Controller : PanelForm
     private void RefreshState()
     {
         UpdateBackground();
-        import.Enabled = !busy;
-        discover.Enabled = !busy;
-        bool applied = player.Active != null;
+        import.Enabled = !busy && !SettingImage;
+        discover.Enabled = !busy && !SettingImage;
+        bool applied = (UsingLayer || pinned != null) && !SettingImage;
+        stop.Text = SystemVisible ? "恢复原壁纸" : "停止并恢复";
+        tips.SetToolTip(stop, SystemVisible ? "恢复设置图片之前的 Windows 桌面背景" : "停止临时显示或视频，显示当前 Windows 壁纸");
         if (stop.Enabled != applied) { stop.Enabled = applied; footer.Invalidate(); }
         UpdateSelection();
-        now.Text = player.Loading != null ? "正在加载    " + player.Loading.Name :
+        now.Text = SettingImage ? "正在设置系统壁纸…" :
+            SystemVisible ? "系统壁纸    " + pinned.Title :
+            player.Loading != null ? "正在加载    " + player.Loading.Name :
             player.Active == null ? "未应用壁纸" : (player.Active.IsImage ? "正在显示    " : "正在播放    ") + player.Active.Name;
-        string output = player.Active == null ? "仅用于主屏   ·   视频静音循环" :
+        string output = SystemVisible ? "主屏图片由 Windows 显示   ·   退出后保留" :
+            player.Active == null ? "图片可设为系统壁纸   ·   视频可在托盘播放" :
             player.Active.IsImage ? String.Format("主屏输出  {0} × {1}    ·    静态图片", player.Output.Width, player.Output.Height) :
             String.Format("主屏输出  {0} × {1}    ·    {2}    ·    静音循环", player.Output.Width, player.Output.Height,
                 player.Rate > 0 ? player.Rate.ToString("0.0") + " 帧/秒" : "正在统计帧率");
-        details.Text = busy ? "正在读取壁纸信息…" : DateTime.UtcNow < until ? message : output;
+        details.Text = SettingImage ? "正在准备主屏图片…" : busy ? "正在读取壁纸信息…" : DateTime.UtcNow < until ? message : output;
         tips.SetToolTip(details, details.Text);
     }
 

@@ -66,8 +66,9 @@ internal sealed partial class Controller
     {
         bool running = UsingLayer;
         tray.Visible = running || background;
-        trayStop.Enabled = running;
-        string hint = running ? "关闭窗口后转入托盘" : "应用后可在后台运行";
+        trayStop.Enabled = running && !SettingImage;
+        string hint = running ? "关闭窗口后转入托盘" :
+            SystemVisible ? "退出后保留系统壁纸" : "视频关闭窗口后转入托盘";
         if (reminder.Text == hint) return;
         reminder.Text = hint;
         SetCloseHint(running ? "关闭窗口，保持壁纸运行" : "关闭窗口");
@@ -91,6 +92,7 @@ internal sealed partial class Controller
             return;
         }
         if (e.Cancel) return;
+        if (setting != null) setting.Cancel();
         if (userClose && !quitting && UsingLayer)
         {
             e.Cancel = true;

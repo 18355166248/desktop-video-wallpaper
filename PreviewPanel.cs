@@ -72,9 +72,12 @@ internal sealed partial class Controller
         remove.Name = "remove";
         remove.ToolTipText = "仅移除记录，保留原文件";
         more.Click += delegate { options.Show(more, new Point(0, more.Height)); };
-        play.Click += delegate { TogglePreview(); };
+        play.Click += delegate {
+            if (Selected != null && Selected.IsImage) ApplyItem(Selected);
+            else TogglePreview();
+        };
         previewTimer.Tick += delegate { DrawPreview(); };
-        apply.Click += delegate {
+        apply.Click += async delegate {
             if (player.Loading != null)
             {
                 player.CancelNext();
@@ -83,7 +86,8 @@ internal sealed partial class Controller
             }
             var item = Selected;
             if (item == null || item.Cover == null || !File.Exists(item.Path)) { Browse(); return; }
-            ApplyItem(item);
+            if (item.IsImage) await SetSystemImage(item);
+            else ApplyItem(item);
         };
         footer.Controls.Add(reminder);
         footer.Paint += DrawStatus;
@@ -109,7 +113,7 @@ internal sealed partial class Controller
 
     private void DrawStatus(object sender, PaintEventArgs e)
     {
-        bool active = player.Active != null;
+        bool active = player.Active != null || SystemVisible;
         var bounds = new Rectangle(U(17), (footer.Height - U(42)) / 2, U(42), U(42));
         Surface.Fill(e.Graphics, bounds, U(13), active ? Color.FromArgb(218,244,237) : Color.FromArgb(235,241,244), Color.Transparent);
         Surface.Symbol(e.Graphics, "screen", active ? Accent : Muted, bounds.X + U(10), bounds.Y + U(10), scale * 1.35f);
@@ -164,7 +168,6 @@ internal sealed partial class Controller
         stop.SetBounds(footer.Width - U(161), narrow ? U(13) : U(9), U(144), U(39));
         reminder.SetBounds(stop.Left - U(6), U(50), U(156), U(21));
         reminder.Visible = !narrow;
-        tips.SetToolTip(stop, "停止映岚壁纸，恢复 Windows 桌面。");
         now.SetBounds(U(72), narrow ? U(6) : U(11), stop.Left - U(82), U(29));
         details.SetBounds(U(72), now.Bottom, now.Width, U(23));
         rows.Invalidate();
@@ -196,12 +199,13 @@ internal sealed partial class Controller
         var thumb = new Rectangle(U(12), b.Top + (b.Height-imgHeight)/2, imgHeight*16/9,imgHeight);
         if (item.Cover != null) Surface.Photo(g, item.Cover, thumb, U(8));
         else Surface.Fill(g,thumb,U(8),Surface.Edge,Color.Transparent);
-        string state = item == player.Active ? "已应用" : item == player.Loading ? "加载中" : item.IsImage ? "图片" : "视频";
+        string state = CurrentImage(item) ? "系统壁纸" : item == player.Active ? (item.IsImage ? "临时显示" : "已应用") :
+            item == player.Loading ? "加载中" : item.IsImage ? "图片" : "视频";
         int start = thumb.Right + U(11);
         var line = new Rectangle(start, b.Top + (b.Height - U(46))/2, b.Width - start - U(11), U(23));
         Surface.Write(g,item.Name,rowTitle,selected ? Accent : Ink,line,StringAlignment.Near);
         line.Y += U(24);
-        Surface.Write(g,state + "   ·   " + Quality(item),rows.Font,item == player.Active ? Accent : Muted,line,StringAlignment.Near);
+        Surface.Write(g,state + "   ·   " + Quality(item),rows.Font,item == player.Active || CurrentImage(item) ? Accent : Muted,line,StringAlignment.Near);
         if (selected && (e.State & DrawItemState.Focus) != 0 && rows.Focused)
             Surface.Fill(g,tile,U(12),Color.Transparent,Accent);
     }
@@ -250,12 +254,20 @@ internal sealed partial class Controller
         var item = Selected;
         bool available = item != null && item.Cover != null && File.Exists(item.Path);
         bool loading = player.Loading != null;
-        apply.Enabled = !busy && (loading || !available || item != player.Active);
+        bool image = item != null && item.IsImage;
+        bool wait = busy || SettingImage;
+        apply.Enabled = !wait && (loading || !available || (image ? !CurrentImage(item) : item != player.Active));
         apply.Text = loading ? "取消应用" : item == null ? "导入壁纸" : !available ? "重新导入" :
+            image ? (CurrentImage(item) ? "系统壁纸" : "设为系统壁纸") :
             item == player.Active ? "已应用" : "应用到主屏";
-        more.Enabled = !busy && item != null && !loading;
-        play.Visible = item != null && !item.IsImage && available;
-        play.Enabled = !busy && !loading;
+        more.Enabled = !wait && item != null && !loading;
+        play.Visible = available;
+        play.Enabled = !wait && !loading && !(image && (item == player.Active || CurrentImage(item)));
+        if (clip == null)
+        {
+            play.Symbol = image ? "screen" : "play";
+            play.Text = image ? (item == player.Active ? "临时显示中" : "临时显示") : "预览 3 秒";
+        }
     }
 
     private void TogglePreview()
@@ -307,8 +319,9 @@ internal sealed partial class Controller
         picture.Image = Selected == null ? null : Selected.Cover;
         if (frame != null) frame.Dispose();
         frame = null;
-        play.Symbol = "play";
-        play.Text = "预览 3 秒";
+        bool image = Selected != null && Selected.IsImage;
+        play.Symbol = image ? "screen" : "play";
+        play.Text = image ? "临时显示" : "预览 3 秒";
     }
 
     private void DisposePreview()
