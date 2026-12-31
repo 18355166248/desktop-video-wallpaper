@@ -64,6 +64,12 @@ internal class PanelForm : Form
         return button;
     }
 
+    protected void SetCloseHint(string hint)
+    {
+        closeWindow.AccessibleName = hint;
+        windowTips.SetToolTip(closeWindow, hint);
+    }
+
     private void ToggleWindow()
     {
         if (WindowState == FormWindowState.Normal) FitWorkArea();

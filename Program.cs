@@ -15,13 +15,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        bool first;
-        using (var instance = new Mutex(true, @"Local\Skydive.DesktopVideo.Control", out first))
+        using (var instance = new InstanceChannel(@"Local\Skydive.Yinglan.Show"))
         {
-            if (!first) return;
+            if (!instance.Primary) return;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var panel = new Controller(args.Length > 0 ? args[0] : null))
+            using (var panel = new Controller(args.Length > 0 ? args[0] : null, instance))
             {
                 try { Application.Run(panel); }
                 finally { panel.StopPlayback(); }
@@ -46,7 +45,7 @@ internal sealed partial class Controller : PanelForm
     private string message;
     private DateTime until;
 
-    public Controller(string initialPath) : base(1040, 690)
+    public Controller(string initialPath, InstanceChannel instance) : base(1040, 690)
     {
         Text = Application.ProductName;
         preview = new Sheet(U(18));
@@ -77,26 +76,13 @@ internal sealed partial class Controller : PanelForm
         footer.Controls.AddRange(new Control[] { now, details, stop });
         player = new Player(Notify);
         SetupPreview();
+        SetupBackground(instance);
         RefreshState();
-        timer.Tick += delegate { PaintNext(true); };
         Shown += async delegate {
             timer.Start();
             await LoadLibrary(initialPath);
         };
-        FormClosing += delegate(object sender, FormClosingEventArgs e) {
-            if (gallery != null && !gallery.IsDisposed && gallery.Importing)
-            {
-                e.Cancel = true;
-                gallery.FormClosed += delegate { if (!IsDisposed) BeginInvoke((Action)Close); };
-                gallery.Close();
-                return;
-            }
-            if (e.Cancel) return;
-            exiting = true;
-            timer.Stop();
-            closing.Cancel();
-            StopPlayback();
-        };
+        FormClosing += ClosingManager;
         FormClosed += delegate {
             timer.Dispose();
             DisposePreview();
@@ -244,7 +230,7 @@ internal sealed partial class Controller : PanelForm
         var loading = player.Loading;
         try { player.Update(check); }
         catch (Exception error) { ShowMessage(error.Message); }
-        if (check || before != player.Active || loading != player.Loading) RefreshState();
+        if (before != player.Active || loading != player.Loading || (check && !background)) RefreshState();
     }
 
     private void ShowMessage(string text)
@@ -256,6 +242,7 @@ internal sealed partial class Controller : PanelForm
 
     private void RefreshState()
     {
+        UpdateBackground();
         import.Enabled = !busy;
         discover.Enabled = !busy;
         bool applied = player.Active != null;

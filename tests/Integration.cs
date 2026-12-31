@@ -71,6 +71,25 @@ internal static class Integration
         }
     }
 
+    private static readonly string Channel = @"Local\Yinglan.Tests." + Guid.NewGuid().ToString("N");
+
+    private static async Task VerifyBackground(Controller panel, IntPtr h)
+    {
+        ((Button)panel.Controls["close"]).PerformClick();
+        await Until(() => !panel.Visible, "close to tray");
+        Require(!panel.IsDisposed && Layer() == h && DecoderCount() == 1, "close lost playback");
+        uint before = Pixel();
+        await Until(() => Pixel() != before, "hidden player not advancing");
+        using (var request = new InstanceChannel(Channel)) Require(!request.Primary, "duplicate controller");
+        await Until(() => panel.Visible, "second launch did not bring back the library");
+        Require(DecoderCount() == 1 && Layer() == h, "reopen restarted player");
+        panel.Close();
+        Require(!panel.Visible, "return to tray");
+        panel.TrayMenu.Items["open"].PerformClick();
+        Require(panel.Visible && Layer() == h, "tray open");
+        Console.WriteLine("PASS close to tray, hidden motion, single instance, reopen");
+    }
+
     private static async Task Verify(Controller panel)
     {
         var icons = FindWindowEx(GetShellWindow(), IntPtr.Zero, "SHELLDLL_DefView", null);
@@ -138,6 +157,7 @@ internal static class Integration
         Click(panel, "应用到主屏");
         await Until(() => Children(panel).Any(c => c.Text == "已应用"), "switch to video");
         Require(Layer() == h && DecoderCount() == 1, "duplicate window or decoder");
+        await VerifyBackground(panel, h);
         uint last = Pixel();
         int transitions = 0;
         for (int i = 0; i < 45; i++)
@@ -178,20 +198,26 @@ internal static class Integration
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Require(Layer() == IntPtr.Zero, "Stop wallpaper playback before running desktop tests.");
-        using (var panel = new Controller(null))
+        using (var channel = new InstanceChannel(Channel))
+        using (var panel = new Controller(null, channel))
         {
             panel.Shown += async delegate {
                 try
                 {
                     await Verify(panel);
-                    panel.StopPlayback();
+                    panel.Close();
+                    panel.TrayMenu.Items["stop"].PerformClick();
+                    Require(!panel.Visible && Layer() == IntPtr.Zero && DecoderCount() == 0, "tray stop");
+                    panel.TrayMenu.Items["open"].PerformClick();
                     await InboxChecks.Run();
                     await panel.ImportFiles(new[] { "demo.mp4" });
                     Click(panel, "应用到主屏");
                     await Until(() => Layer() != IntPtr.Zero, "play before exit");
+                    panel.Close();
+                    Require(!panel.Visible && Layer() != IntPtr.Zero, "close before explicit exit");
                 }
                 catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
-                finally { ((Button)panel.Controls["close"]).PerformClick(); if (!panel.IsDisposed) panel.Close(); }
+                finally { if (!panel.IsDisposed) panel.TrayMenu.Items["quit"].PerformClick(); }
             };
             Application.Run(panel);
         }

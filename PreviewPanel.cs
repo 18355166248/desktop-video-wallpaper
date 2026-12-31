@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -44,7 +44,7 @@ internal sealed partial class Controller
         placeholder = Caption("读取壁纸中…", 0, 0, 0, 0, 11, false, Muted);
         placeholder.TextAlign = ContentAlignment.MiddleCenter;
         placeholder.BackColor = Paper;
-        reminder = Caption("关闭窗口后恢复桌面", 0, 0, 0, 0, 9, false, Muted);
+        reminder = Caption("", 0, 0, 0, 0, 9, false, Muted);
         reminder.TextAlign = ContentAlignment.MiddleCenter;
         apply = ActionButton("应用到主屏", 0, 0, 138, true);
         play = ActionButton("预览 3 秒", 0, 0, 108, false);
@@ -164,7 +164,7 @@ internal sealed partial class Controller
         stop.SetBounds(footer.Width - U(161), narrow ? U(13) : U(9), U(144), U(39));
         reminder.SetBounds(stop.Left - U(6), U(50), U(156), U(21));
         reminder.Visible = !narrow;
-        tips.SetToolTip(stop, "停止并恢复原桌面。关闭窗口也会恢复原桌面。");
+        tips.SetToolTip(stop, "停止映岚壁纸，恢复 Windows 桌面。");
         now.SetBounds(U(72), narrow ? U(6) : U(11), stop.Left - U(82), U(29));
         details.SetBounds(U(72), now.Bottom, now.Width, U(23));
         rows.Invalidate();
