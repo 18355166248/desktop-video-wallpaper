@@ -23,12 +23,12 @@ internal static class Integration
     [DllImport("user32")] private static extern bool InvalidateRect(IntPtr h, IntPtr rect, bool erase);
     private struct Rect { public int Left, Top, Right, Bottom; }
 
-    private static IntPtr Layer()
+    internal static IntPtr Layer()
     {
         return FindWindowEx(GetShellWindow(), IntPtr.Zero, null, "Skydive.DesktopVideo.Layer");
     }
 
-    private static int DecoderCount()
+    internal static int DecoderCount()
     {
         string where = "ParentProcessId=" + Process.GetCurrentProcess().Id + " AND Name='ffmpeg.exe'";
         using (var query = new ManagementObjectSearcher("SELECT ProcessId FROM Win32_Process WHERE " + where))
@@ -44,7 +44,7 @@ internal static class Integration
         finally { ReleaseDC(h, dc); }
     }
 
-    private static IEnumerable<Control> Children(Control container)
+    internal static IEnumerable<Control> Children(Control container)
     {
         foreach (Control child in container.Controls)
         {
@@ -53,7 +53,7 @@ internal static class Integration
         }
     }
 
-    private static void Click(Control container, string title)
+    internal static void Click(Control container, string title)
     {
         Children(container).OfType<Button>().Single(b => b.Text == title).PerformClick();
     }
@@ -206,9 +206,10 @@ internal static class Integration
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Contains("--online") || args.Contains("--hao-preview"))
+        if (args.Contains("--hao-preview")) { HaoPreviewChecks.Run(); return; }
+        if (args.Contains("--online"))
         {
-            try { (args.Contains("--hao-preview") ? HaoPreviewChecks.Run() : NetworkChecks.Run()).GetAwaiter().GetResult(); }
+            try { NetworkChecks.Run().GetAwaiter().GetResult(); }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             return;
         }

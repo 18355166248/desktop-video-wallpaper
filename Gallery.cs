@@ -28,7 +28,7 @@ internal sealed partial class Gallery : PanelForm
     private Feed selected;
     public bool Importing { get { return batch != null; } }
 
-    public Gallery(Acquisition destination, Func<string,bool> registered, Func<Wallpaper,bool> add) : base(984, 744)
+    public Gallery(Acquisition destination, Func<string,bool> registered, Func<Wallpaper,bool> add, Feed initial) : base(984, 744)
     {
         storage = destination;
         known = registered;
@@ -54,7 +54,7 @@ internal sealed partial class Gallery : PanelForm
         Place(feed, 24, 4, 190, 34);
         feed.AccessibleName = "在线来源";
         feed.DropDownStyle = ComboBoxStyle.DropDownList;
-        feed.Items.AddRange(new object[] { "Wallhaven  ·  图片", "NASA  ·  视频", "NASA  ·  图片" });
+        feed.Items.AddRange(new object[] { "Wallhaven  ·  图片", "NASA  ·  视频", "NASA  ·  图片", "哲风  ·  动态壁纸" });
         Place(query, 225, 4, 208, 34);
         query.MaxLength = 100;
         query.AccessibleName = "搜索关键词";
@@ -88,6 +88,7 @@ internal sealed partial class Gallery : PanelForm
         online.Controls.AddRange(new Control[] { search, hd, previous, next, pageInfo, grid });
         Controls.AddRange(new Control[] { online, bottom });
         SetupReceiver();
+        SetupStage();
         Action layout = delegate {
             if (WindowState == FormWindowState.Minimized) return;
             int width = ClientSize.Width;
@@ -105,19 +106,22 @@ internal sealed partial class Gallery : PanelForm
             status.SetBounds(U(17), U(5), clear.Left - U(30), U(57));
             receiver.Left = (width - receiver.Width)/2;
             receiver.Top = U(65) + (online.Height - receiver.Height)/2;
+            ArrangeStage();
         };
         SizeChanged += delegate { layout(); };
         layout();
         feed.SelectedIndexChanged += async delegate {
             bool wall = feed.SelectedIndex == 0;
-            string[] choices = wall ? new[] { "风景", "海洋", "雪山", "森林", "夜景", "赛博朋克", "动漫", "日落", "星空" } :
+            tips.SetToolTip(query, IsHao ? "输入中文标签，或粘贴哲风详情页链接后按回车" : "可选择中文主题或输入英文关键词，回车搜索");
+            string[] choices = IsHao ? new[] { HaoVideos.Topic, "动态壁纸", "海浪", "自然风景", "赛博朋克", "星空", "动漫风景" } :
+                wall ? new[] { "风景", "海洋", "雪山", "森林", "夜景", "赛博朋克", "动漫", "日落", "星空" } :
                 new[] { feed.SelectedIndex == 1 ? "极光" : "星云", "月球", "地球", "地球延时", "银河", "火星", "太阳" };
             query.Items.Clear();
             query.Items.AddRange(choices);
             query.SelectedIndex = 0;
             await Search(1, true);
         };
-        Shown += delegate { feed.SelectedIndex = 0; };
+        Shown += delegate { feed.SelectedIndex = (int)initial; };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (listing != null) listing.Cancel();
             StopReceiving();
@@ -145,10 +149,8 @@ internal sealed partial class Gallery : PanelForm
         previous.Enabled = free && page > 1;
         next.Enabled = free && more;
         pageInfo.Text = page == 0 ? "" : "第 " + page + " 页";
-        clear.Visible = online.Visible;
         clear.Enabled = free && basket.Count > 0;
         save.Text = !free ? "取消导入" : "导入所选  (" + basket.Count + ")";
-        save.Visible = online.Visible || !free;
         save.Enabled = !free || basket.Count > 0;
         syncing = true;
         foreach (var pair in cards)
@@ -162,13 +164,14 @@ internal sealed partial class Gallery : PanelForm
         }
         syncing = false;
         RefreshReceiver();
+        RefreshStage();
     }
 
     private void ClearCards()
     {
-        foreach (var box in cards.Keys)
+        videos.Clear();
+        foreach (var photo in grid.Controls.Cast<Control>().SelectMany(p => p.Controls.OfType<PictureBox>()))
         {
-            var photo = box.Parent.Controls.OfType<PictureBox>().Single();
             if (photo.Image != null) photo.Image.Dispose();
         }
         cards.Clear();
@@ -183,6 +186,12 @@ internal sealed partial class Gallery : PanelForm
         var image = new ArtBox { Radius = U(11), BackColor = Color.Transparent };
         image.SetBounds(U(5),U(5),U(286),U(161));
         var name = Caption(item.Title, 9, 171, 280, 28, 10, true, Ink);
+        if (selected == Feed.HaoVideo)
+        {
+            SetupVideoCard(item, panel, image, name);
+            grid.Controls.Add(panel);
+            return image;
+        }
         string detail = item.Video ? "视频  ·  NASA" : "图片  ·  NASA";
         if (!item.Dimensions.IsEmpty)
             detail = item.Dimensions.Width + " × " + item.Dimensions.Height + "   ·   " +
@@ -234,7 +243,13 @@ internal sealed partial class Gallery : PanelForm
 
     private async Task Search(int number, bool restart)
     {
-        if (Importing || number < 1) return;
+        if (Importing || Viewing || number < 1) return;
+        if (restart && IsHao && query.Text.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            try { await ShowClip(HaoInbox.Page(query.Text), "哲风视频", -1); }
+            catch (Exception error) { Report(error.Message); }
+            return;
+        }
         if (listing != null) listing.Cancel();
         var request = new CancellationTokenSource();
         listing = request;
@@ -257,7 +272,7 @@ internal sealed partial class Gallery : PanelForm
             page = number;
             more = result.HasNext;
             var thumbs = new List<Task<bool>>();
-            using (var slots = new SemaphoreSlim(4))
+            using (var slots = new SemaphoreSlim(selected == Feed.HaoVideo ? 2 : 4))
             {
                 grid.SuspendLayout();
                 try
@@ -271,8 +286,9 @@ internal sealed partial class Gallery : PanelForm
                 var complete = await Task.WhenAll(thumbs);
                 if (cancel.IsCancellationRequested || Importing || !online.Visible || view != generation) return;
                 int missing = complete.Count(ok => !ok);
-                Report(complete.Length == 0 ? "没有匹配结果，请换一个关键词。" :
-                    "本页 " + complete.Length + " 项   ·   点击图片多选，支持跨页选择" +
+                string instruction = IsHao ? "点击封面播放视频，或粘贴哲风详情页链接搜索" : "点击图片多选，支持跨页选择";
+                Report(complete.Length == 0 ? (IsHao ? "本页没有可预览的视频，可翻页或切换标签。" : "没有匹配结果，请换一个关键词。") :
+                    "本页 " + complete.Length + " 项   ·   " + instruction +
                     (missing == 0 ? "" : "   ·   " + missing + " 张预览加载失败"));
             }
         }

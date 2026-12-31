@@ -1,10 +1,8 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal sealed partial class Controller
@@ -22,9 +20,7 @@ internal sealed partial class Controller
     private readonly Stopwatch elapsed = new Stopwatch();
     private Label title, name, metadata, placeholder, reminder;
     private ActionControl apply, play, more, source;
-    private VideoStream clip;
-    private Bitmap frame;
-    private Size previewResolution;
+    private PreviewFrames clip;
     private Wallpaper marked, pending;
     private bool refreshing;
     private Wallpaper Selected { get { return rows.SelectedItem as Wallpaper; } }
@@ -123,6 +119,7 @@ internal sealed partial class Controller
     {
         int w = ClientSize.Width, h = ClientSize.Height;
         bool narrow = w < U(812);
+        hao.SetBounds(w - U(278), U(12), U(132), U(37));
         int pad = U(narrow ? 10 : 18), gap = U(narrow ? 10 : 16);
         int list = narrow ? w - 2 * pad : Math.Min(U(368), Math.Max(U(292), (int)(w * .31)));
         int rowHeight = U(narrow ? 64 : 85);
@@ -278,9 +275,8 @@ internal sealed partial class Controller
         try
         {
             int units = Math.Max(40, Math.Min(80, (picture.Width + 15) / 16));
-            previewResolution = new Size(units * 16, units * 9);
-            clip = new VideoStream(MediaTools.LocalFile(item.Path), previewResolution, false, delegate {});
-            elapsed.Restart();
+            clip = new PreviewFrames(item.Path, new Size(units * 16, units * 9));
+            elapsed.Reset();
             previewTimer.Start();
             play.Symbol = "stop";
             play.Text = "停止预览";
@@ -293,18 +289,10 @@ internal sealed partial class Controller
         if (clip == null) return;
         try
         {
-            if (frame == null && elapsed.Elapsed.TotalSeconds >= 12) throw new TimeoutException("预览超时。");
-            if (frame != null && elapsed.Elapsed.TotalSeconds >= 3) { StopPreview(); return; }
-            byte[] data = clip.NextFrame();
-            if (data == null) return;
-            if (frame == null)
-            {
-                frame = new Bitmap(previewResolution.Width, previewResolution.Height, PixelFormat.Format32bppRgb);
-                elapsed.Restart();
-            }
-            var bits = frame.LockBits(new Rectangle(Point.Empty, frame.Size), ImageLockMode.WriteOnly, frame.PixelFormat);
-            try { Marshal.Copy(data, 0, bits.Scan0, data.Length); }
-            finally { frame.UnlockBits(bits); }
+            if (elapsed.Elapsed.TotalSeconds >= 3) { StopPreview(); return; }
+            var frame = clip.Next();
+            if (frame == null) return;
+            if (!elapsed.IsRunning) elapsed.Restart();
             if (picture.Image != frame) picture.Image = frame;
             else picture.Invalidate();
         }
@@ -314,11 +302,9 @@ internal sealed partial class Controller
     private void StopPreview()
     {
         previewTimer.Stop();
+        picture.Image = Selected == null ? null : Selected.Cover;
         if (clip != null) clip.Dispose();
         clip = null;
-        picture.Image = Selected == null ? null : Selected.Cover;
-        if (frame != null) frame.Dispose();
-        frame = null;
         bool image = Selected != null && Selected.IsImage;
         play.Symbol = image ? "screen" : "play";
         play.Text = image ? "临时显示" : "预览 3 秒";

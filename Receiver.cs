@@ -12,6 +12,7 @@ internal sealed partial class Gallery
     private readonly CheckBox exported = new CheckBox();
     private readonly System.Windows.Forms.Timer receiverTimer = new System.Windows.Forms.Timer { Interval = 1600 };
     private Button receive, browseFolder, openSite, listen, pick;
+    private ActionControl previewSite;
     private Label reception, latest;
     private HaoInbox inbox;
 
@@ -38,8 +39,15 @@ internal sealed partial class Gallery
                 if (dialog.ShowDialog(this) == DialogResult.OK) downloadFolder.Text = dialog.SelectedPath;
         };
         var link = Caption("详情页网址（可选，仅关联下一个文件）", 31, 209, 820, 28, 10, true, Ink);
-        Place(address, 34, 244, 868, 31);
-        var note = Caption("留空时记录哲风网站入口。粘贴具体详情页可保存单张壁纸的来源，登录和人机验证在浏览器中完成。",
+        Place(address, 34, 244, 709, 31);
+        previewSite = ActionButton("视频预览", 758, 237, 144, true);
+        previewSite.Symbol = "play";
+        previewSite.Click += async delegate {
+            if (String.IsNullOrWhiteSpace(address.Text)) { BrowseHao(); return; }
+            try { await ShowClip(HaoInbox.Page(address.Text), "哲风视频", -1); }
+            catch (Exception error) { Report(error.Message); }
+        };
+        var note = Caption("粘贴动态壁纸详情页后可直接预览。留空点击“视频预览”可浏览视频列表。",
             31, 276, 873, 39, 9.5f, false, Muted);
         Place(exported, 33, 324, 800, 30);
         exported.Text = "下一个文件来自网站编辑器，标注为「网站导出版」";
@@ -60,11 +68,11 @@ internal sealed partial class Gallery
                 RestoreDirectory = true, Filter = "壁纸文件|" + MediaTools.Pictures + ";" + MediaTools.Videos })
                 if (dialog.ShowDialog(this) == DialogResult.OK) await ReceiveFile(dialog.FileName);
         };
-        receiver.Controls.AddRange(new Control[] { title, reception, hint, path, downloadFolder, browseFolder, link, address,
+        receiver.Controls.AddRange(new Control[] { title, reception, hint, path, downloadFolder, browseFolder, link, address, previewSite,
             note, exported, openSite, listen, pick, scope, latest });
         Controls.AddRange(new Control[] { receive, receiver });
         receiverTimer.Tick += async delegate {
-            if (Importing || inbox == null) return;
+            if (Importing || Viewing || inbox == null) return;
             try
             {
                 string ready = inbox.TakeReady();
@@ -87,7 +95,7 @@ internal sealed partial class Gallery
         hd.BringToFront();
         receive.Text = show ? "返回在线列表" : "哲风壁纸接收";
         RefreshActions();
-        Report(show ? "接收前请确认浏览器下载位置。" : "勾选缩略图后点击「导入所选」。");
+        Report(show ? "接收前请确认浏览器下载位置。" : IsHao ? "点击视频封面预览，使用左右方向键切换。" : "勾选缩略图后点击「导入所选」。");
     }
 
     private void RefreshReceiver()
@@ -95,7 +103,7 @@ internal sealed partial class Gallery
         bool listening = inbox != null;
         bool free = !Importing;
         browseFolder.Enabled = free && !listening;
-        address.Enabled = exported.Enabled = listen.Enabled = pick.Enabled = openSite.Enabled = free;
+        previewSite.Enabled = address.Enabled = exported.Enabled = listen.Enabled = pick.Enabled = openSite.Enabled = free;
         listen.Text = listening ? "停止接收" : "仅开启接收";
         openSite.Text = listening ? "打开哲风壁纸" : "打开网站并接收";
         reception.Text = listening ? "正在接收新文件" : "接收已关闭";

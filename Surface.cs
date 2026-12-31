@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -193,9 +193,17 @@ internal sealed class CaptionLabel : Label
 internal sealed class ArtBox : PictureBox
 {
     internal float Radius { get; set; }
+    internal bool PlayBadge { get; set; }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         Surface.Photo(e.Graphics, Image, ClientRectangle, Radius);
+        if (!PlayBadge) return;
+        int diameter = Math.Max(22, Height / 4);
+        int left = (Width - diameter) / 2, top = (Height - diameter) / 2;
+        Surface.Fill(e.Graphics, new Rectangle(left, top, diameter, diameter), diameter / 2f,
+            Color.FromArgb(164, 16, 37, 47), Color.FromArgb(184, Color.White));
+        Surface.Symbol(e.Graphics, "play", Color.White, left + diameter * .29f, top + diameter * .25f, diameter / 32f);
     }
 }
 

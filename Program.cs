@@ -36,7 +36,7 @@ internal sealed partial class Controller : PanelForm
     private readonly CancellationTokenSource closing = new CancellationTokenSource();
     private readonly ToolTip tips = new ToolTip();
     private readonly Label summary, now, details;
-    private readonly ActionControl import, discover, stop;
+    private readonly ActionControl import, discover, stop, hao;
     private Gallery gallery;
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 400 };
     private readonly Player player;
@@ -59,14 +59,12 @@ internal sealed partial class Controller : PanelForm
         discover = ActionButton("在线壁纸", 674, 25, 146, false);
         discover.Symbol = "globe";
         tips.SetToolTip(discover, "发现在线壁纸");
-        discover.Click += delegate {
-            if (gallery == null || gallery.IsDisposed)
-            {
-                gallery = new Gallery(new Acquisition(library.Folder), HasSource, Accept);
-                gallery.Show(this);
-            }
-            else { gallery.WindowState = FormWindowState.Normal; gallery.Activate(); }
-        };
+        discover.Click += delegate { OpenGallery(Feed.Wallhaven); };
+        hao = ActionButton("哲风视频", 0, 0, 133, false);
+        hao.Symbol = "play";
+        hao.Click += delegate { OpenGallery(Feed.HaoVideo); };
+        tips.SetToolTip(hao, "浏览并预览哲风动态壁纸");
+        Controls.Add(hao);
         import.Click += delegate { Browse(); };
         stop = ActionButton("停止并恢复", 676, 23, 144, false);
         stop.Symbol = "stop";
@@ -90,6 +88,20 @@ internal sealed partial class Controller : PanelForm
             tips.Dispose();
             foreach (var item in items) if (item.Cover != null) item.Cover.Dispose();
         };
+    }
+
+    private void OpenGallery(Feed initial)
+    {
+        StopPreview();
+        if (gallery == null || gallery.IsDisposed)
+        {
+            gallery = new Gallery(new Acquisition(library.Folder), HasSource, Accept, initial);
+            gallery.Show(this);
+            return;
+        }
+        if (gallery.WindowState == FormWindowState.Minimized) gallery.WindowState = FormWindowState.Normal;
+        if (initial == Feed.HaoVideo) gallery.BrowseHao();
+        gallery.Activate();
     }
 
     private async Task LoadLibrary(string initialPath)
@@ -246,7 +258,7 @@ internal sealed partial class Controller : PanelForm
     {
         UpdateBackground();
         import.Enabled = !busy && !SettingImage;
-        discover.Enabled = !busy && !SettingImage;
+        discover.Enabled = hao.Enabled = !busy && !SettingImage;
         bool applied = (UsingLayer || pinned != null) && !SettingImage;
         stop.Text = SystemVisible ? "恢复原壁纸" : "停止并恢复";
         tips.SetToolTip(stop, SystemVisible ? "恢复设置图片之前的 Windows 桌面背景" : "停止临时显示或视频，显示当前 Windows 壁纸");
