@@ -206,9 +206,9 @@ internal static class Integration
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Contains("--online"))
+        if (args.Contains("--online") || args.Contains("--hao-preview"))
         {
-            try { NetworkChecks.Run().GetAwaiter().GetResult(); }
+            try { (args.Contains("--hao-preview") ? HaoPreviewChecks.Run() : NetworkChecks.Run()).GetAwaiter().GetResult(); }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             return;
         }

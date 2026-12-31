@@ -115,6 +115,22 @@ internal static class MediaTools
         return ReadOutput("ffmpeg.exe", args, 30, cancel);
     }
 
+    internal static Bitmap DecodeWebP(byte[] data, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        string path = Path.Combine(Path.GetTempPath(), "YinglanPoster-" + Guid.NewGuid().ToString("N") + ".webp");
+        try
+        {
+            File.WriteAllBytes(path, data);
+            byte[] output = ReadOutput("ffmpeg.exe", "-nostdin -threads 1 -filter_threads 1 -i \"" + path +
+                "\" -vf scale=440:248:force_original_aspect_ratio=increase,crop=440:248 -frames:v 1 " +
+                "-threads 1 -c:v mjpeg -q:v 3 -f image2pipe pipe:1", 12, cancel);
+            using (var stream = new MemoryStream(output))
+            using (var image = Image.FromStream(stream)) return new Bitmap(image);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
     public static void Verify(string path, CancellationToken cancel)
     {
         string args = "-xerror -nostdin -threads 3 -i \"" + path + "\" -map 0:V:0 -an -sn -dn " +

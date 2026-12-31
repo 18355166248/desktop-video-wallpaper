@@ -1,4 +1,4 @@
-﻿param([switch]$Online)
+﻿param([switch]$Online, [switch]$HaoPreview)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -16,7 +16,9 @@ try {
     ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=size=320x180:duration=1' -frames:v 1 -threads 1 small.png
     if ($LASTEXITCODE) { throw 'Cannot prepare thumbnail' }
     Set-Content -LiteralPath invalid.jpg -Value invalid
-    if ($Online) { & .\Tests.exe --online } else { & .\Tests.exe }
+    if ($HaoPreview) { & .\Tests.exe --hao-preview }
+    elseif ($Online) { & .\Tests.exe --online }
+    else { & .\Tests.exe }
     if ($LASTEXITCODE) { throw 'Integration tests failed' }
 } finally {
     Pop-Location

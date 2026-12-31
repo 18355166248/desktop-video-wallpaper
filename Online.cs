@@ -12,7 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-internal enum Feed { Wallhaven, NasaVideo, NasaImage }
+internal enum Feed { Wallhaven, NasaVideo, NasaImage, HaoVideo }
 
 internal sealed class Candidate
 {
@@ -56,7 +56,7 @@ internal static class CatalogWeb
     {
         Uri uri;
         if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || !uri.IsDefaultPort ||
-            !Hosts.Contains(uri.Host) || uri.UserInfo != "" ||
+            (!Hosts.Contains(uri.Host) && !HaoVideos.PublicAddress(uri)) || uri.UserInfo != "" ||
             (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.Host == "images-assets.nasa.gov")))
             throw new InvalidDataException("素材地址不属于支持的来源。");
         // NASA 的公开清单中部分地址仍标记为 HTTP。
@@ -130,6 +130,9 @@ internal static class CatalogWeb
         using (var stream = new MemoryStream())
         {
             await Transfer(option.Thumbnail, stream, 3145728, 0, TimeSpan.FromSeconds(18), null, cancel).ConfigureAwait(false);
+            // 哲风的部分 PNG 地址实际返回 WebP，按文件头选择解码器。
+            if (stream.Length >= 12 && Encoding.ASCII.GetString(stream.GetBuffer(), 8, 4) == "WEBP")
+                return MediaTools.DecodeWebP(stream.ToArray(), cancel);
             stream.Position = 0;
             using (var image = Image.FromStream(stream, false, true))
             {
@@ -161,6 +164,7 @@ internal static class Discovery
         if (page < 1 || page > 10000) throw new ArgumentOutOfRangeException("page");
         string query = input.Trim();
         if (query.Length > 100) throw new ArgumentException("关键词不能超过 100 个字符。");
+        if (feed == Feed.HaoVideo) return await HaoVideos.List(query, page, cancel).ConfigureAwait(false);
         if (Keywords.ContainsKey(query)) query = Keywords[query];
         string key = Uri.EscapeDataString(query);
         if (feed == Feed.Wallhaven)
@@ -201,6 +205,7 @@ internal static class Discovery
 
     public static async Task<string> Resolve(Candidate item, CancellationToken cancel)
     {
+        if (String.IsNullOrWhiteSpace(item.Asset)) throw new InvalidOperationException("预览不能直接入库，请在哲风官网下载原片。");
         if (!item.Asset.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return item.Asset;
         var assets = await CatalogWeb.Json<string[]>(item.Asset, cancel).ConfigureAwait(false);
         string[] order = item.Video ? new[] { "~orig.mp4", "~large.mp4", "~orig.mov" } :
