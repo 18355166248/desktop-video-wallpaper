@@ -7,7 +7,7 @@ $null = New-Item -ItemType Directory -Path $case
 Push-Location -LiteralPath $case
 try {
     $source = Get-ChildItem -LiteralPath $root,$PSScriptRoot -File -Filter '*.cs'
-    & $compiler /nologo /warn:4 /warnaserror+ /platform:x64 /optimize+ /main:Integration /out:Tests.exe "/win32manifest:$root\app.manifest" /r:System.Management.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll $source.FullName
+    & $compiler /nologo /warn:4 /warnaserror+ /platform:x64 /optimize+ /main:Integration /out:Tests.exe "/win32manifest:$root\app.manifest" "/win32icon:$root\Assets\Yinglan.ico" "/resource:$root\Assets\Yinglan.png,Yinglan.png" /r:System.Management.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll $source.FullName
     if ($LASTEXITCODE) { throw 'Test build failed' }
     ffmpeg -v error -nostdin -filter_threads 1 -f lavfi -i 'color=0x16477e:size=1920x1080:duration=1' -frames:v 1 -threads 1 '蓝色 样本.png'
     if ($LASTEXITCODE) { throw 'Cannot prepare image' }

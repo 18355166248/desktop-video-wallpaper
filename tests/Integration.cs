@@ -78,7 +78,38 @@ internal static class Integration
         var bounds = Screen.PrimaryScreen.Bounds;
         var store = new Library(Environment.CurrentDirectory);
         await panel.ImportFiles(new[] { "蓝色 样本.png", "demo.mp4", "蓝色 样本.png" });
-        await Until(() => Children(panel).Any(c => c.Text == "显示中"), "apply picture");
+        var list = Children(panel).OfType<ListBox>().Single();
+        var video = list.Items.Cast<Wallpaper>().Single(w => !w.IsImage);
+        var image = list.Items.Cast<Wallpaper>().Single(w => w.IsImage);
+        var picture = Children(panel).OfType<PictureBox>().Single();
+        Require(list.SelectedItem == image && picture.Image == image.Cover && Layer() == IntPtr.Zero, "import changed desktop");
+        Require(panel.Text == "映岚" && Application.ProductName == panel.Text, "application name");
+        Require(panel.Icon != null && panel.Icon.Width >= 16, "application icon");
+        Require(panel.FormBorderStyle == FormBorderStyle.None, "system title bar visible");
+        var original = panel.ClientSize;
+        Button maximize = (Button)panel.Controls["maximize"];
+        maximize.PerformClick();
+        await Until(() => panel.WindowState == FormWindowState.Maximized && maximize.AccessibleName == "还原", "maximize");
+        Require(Screen.FromControl(panel).WorkingArea.Contains(panel.Bounds), "maximized over taskbar");
+        maximize.PerformClick();
+        await Until(() => panel.WindowState == FormWindowState.Normal && panel.ClientSize == original, "restore");
+        ((Button)panel.Controls["minimize"]).PerformClick();
+        await Until(() => panel.WindowState == FormWindowState.Minimized, "minimize");
+        panel.WindowState = FormWindowState.Normal;
+        await Until(() => panel.ClientSize == original, "restore from minimized");
+        panel.ClientSize = panel.MinimumSize;
+        Require(picture.Parent.Top > list.Parent.Bottom && picture.Height > 0, "narrow view");
+        panel.ClientSize = original;
+        Require(picture.Parent.Left > list.Parent.Right && picture.Height > 0, "wide view");
+        list.SelectedItem = video;
+        Click(panel, "预览 3 秒");
+        await Until(() => picture.Image != video.Cover, "preview first frame");
+        Require(DecoderCount() == 1 && Layer() == IntPtr.Zero, "preview disturbed desktop");
+        await Until(() => picture.Image == video.Cover, "preview timeout");
+        Require(DecoderCount() == 0 && Layer() == IntPtr.Zero, "preview cleanup");
+        list.SelectedItem = image;
+        Click(panel, "应用到主屏");
+        await Until(() => Children(panel).Any(c => c.Text == "已应用"), "apply picture");
         Require(store.Entries().Count() == 2 && store.Entries().First()[3] == "1920", "mixed library or duplicates");
         var h = Layer();
         Rect rect;
@@ -90,8 +121,22 @@ internal static class Integration
         InvalidateRect(h, IntPtr.Zero, true);
         await Task.Delay(600);
         Require(Pixel() == still && DecoderCount() == 0, "static repaint or decoder cleanup");
-        Click(Children(panel).Single(c => c.Text == "demo").Parent, "应用壁纸");
-        await Until(() => Children(panel).Any(c => c.Text == "播放中"), "switch to video");
+        list.SelectedItem = video;
+        Click(panel, "预览 3 秒");
+        await Until(() => picture.Image != video.Cover, "preview over still");
+        list.SelectedItem = image;
+        Require(DecoderCount() == 0 && Pixel() == still && picture.Image == image.Cover, "browse interrupt");
+        list.SelectedItem = video;
+        Click(panel, "应用到主屏");
+        Click(panel, "取消应用");
+        Require(DecoderCount() == 0 && Pixel() == still && Layer() == h, "cancel changed desktop");
+        File.Move("demo.mp4", "moved.mp4");
+        await Until(() => Children(panel).Any(c => c.Text == "重新导入"), "missing file recovery");
+        Require(Pixel() == still && Layer() == h, "missing file changed desktop");
+        File.Move("moved.mp4", "demo.mp4");
+        await Until(() => Children(panel).Any(c => c.Text == "应用到主屏"), "restore file");
+        Click(panel, "应用到主屏");
+        await Until(() => Children(panel).Any(c => c.Text == "已应用"), "switch to video");
         Require(Layer() == h && DecoderCount() == 1, "duplicate window or decoder");
         uint last = Pixel();
         int transitions = 0;
@@ -105,14 +150,18 @@ internal static class Integration
         Require(transitions >= 4, "video did not loop");
         await panel.ImportFiles(new[] { "missing.mp4", "invalid.jpg" });
         Require(store.Entries().Count() == 2 && DecoderCount() == 1, "failed import disturbed playback");
-        Click(Children(panel).Single(c => c.Text == "蓝色 样本").Parent, "应用壁纸");
+        list.SelectedItem = image;
+        Click(panel, "应用到主屏");
         await Until(() => Pixel() == still, "return to image");
         Require(DecoderCount() == 0, "video process remained");
         Click(panel, "停止并恢复");
         Require(Layer() == IntPtr.Zero && GetWindow(icons,2) == background, "restore");
-        Click(Children(panel).Single(c => c.Text == "demo").Parent, "移出壁纸库");
+        list.SelectedItem = video;
+        Children(panel).OfType<Button>().Single(b => b.ContextMenuStrip != null).ContextMenuStrip.Items["remove"].PerformClick();
         Require(store.Entries().Count() == 1 && File.Exists("demo.mp4"), "non-destructive removal");
         await panel.ImportFiles(new[] { "demo.mp4" });
+        Require(Layer() == IntPtr.Zero, "re-import changed desktop");
+        Click(panel, "应用到主屏");
         await Until(() => Layer() != IntPtr.Zero, "restart");
         Console.WriteLine("PASS mixed import, switching, looping, repaint, error recovery, stop and restart");
     }
@@ -138,10 +187,11 @@ internal static class Integration
                     panel.StopPlayback();
                     await InboxChecks.Run();
                     await panel.ImportFiles(new[] { "demo.mp4" });
+                    Click(panel, "应用到主屏");
                     await Until(() => Layer() != IntPtr.Zero, "play before exit");
                 }
                 catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
-                finally { panel.Close(); }
+                finally { ((Button)panel.Controls["close"]).PerformClick(); if (!panel.IsDisposed) panel.Close(); }
             };
             Application.Run(panel);
         }

@@ -30,7 +30,7 @@ internal sealed class Player : IDisposable
         wait.Restart();
     }
 
-    private void CancelNext()
+    internal void CancelNext()
     {
         if (next != null) next.Dispose();
         next = null;

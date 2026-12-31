@@ -16,6 +16,7 @@ internal sealed class Wallpaper
     public readonly double Duration;
     public readonly Bitmap Cover;
     public bool IsImage { get { return MediaTools.IsImage(Path); } }
+    public override string ToString() { return Name; }
 
     public Wallpaper(string path, string name, string source, Size resolution, double duration, Bitmap cover)
     {
@@ -130,7 +131,7 @@ internal static class MediaTools
             throw new InvalidDataException("图像尺寸无效或超过一亿像素。");
         string seek = seconds > 1 ? "-ss 0.5 " : "";
         byte[] jpeg = ReadOutput("ffmpeg.exe", "-nostdin -threads 2 -filter_threads 1 " + seek + input +
-            "-map 0:V:0 -an -vf scale=560:316:force_original_aspect_ratio=increase:reset_sar=1,crop=560:316 " +
+            "-map 0:V:0 -an -vf scale=736:414:force_original_aspect_ratio=increase:reset_sar=1,crop=736:414 " +
             "-frames:v 1 -threads 1 -c:v mjpeg -q:v 3 -f image2pipe pipe:1", 20, cancel);
         using (var bytes = new MemoryStream(jpeg))
         using (var image = Image.FromStream(bytes))

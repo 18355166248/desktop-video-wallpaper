@@ -82,6 +82,9 @@ internal sealed partial class Gallery
         generation++;
         online.Visible = !show;
         receiver.Visible = show;
+        hd.Parent = show ? (Control)this : online;
+        hd.Location = show ? new System.Drawing.Point(U(454), U(10)) : new System.Drawing.Point(U(556), 0);
+        hd.BringToFront();
         receive.Text = show ? "返回在线列表" : "哲风壁纸接收";
         RefreshActions();
         Report(show ? "接收前请确认浏览器下载位置。" : "勾选缩略图后点击「导入所选」。");

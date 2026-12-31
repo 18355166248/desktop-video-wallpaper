@@ -33,14 +33,14 @@ internal sealed partial class Gallery : PanelForm
         storage = destination;
         known = registered;
         accept = add;
-        Text = "发现在线壁纸";
-        var title = Caption("发现壁纸", 23, 12, 139, 42, 18, true, Ink);
-        var help = Caption("勾选图片或视频，下载和校验完成后自动入库", 170, 16, 590, 36, 10, false, Muted);
-        var bottom = new Panel { Height = U(74), BackColor = Color.White, Dock = DockStyle.Bottom };
+        Text = Application.ProductName + " · 在线壁纸";
+        var bottom = new Sheet(U(14));
         status = Caption("", 22, 8, 505, 58, 10, false, Ink);
-        Place(hd, 537, 17, 130, 40);
+        Place(hd, 556, 0, 142, 40);
         hd.Text = "仅收 1080p+";
         hd.Checked = true;
+        hd.ForeColor = Ink;
+        hd.Cursor = Cursors.Hand;
         tips.SetToolTip(hd, "以下载后实测的宽和高为准，要求至少 1920 × 1080");
         clear = ActionButton("清空选择", 673, 17, 105, false);
         clear.Click += delegate { basket.Clear(); RefreshActions(); };
@@ -49,13 +49,13 @@ internal sealed partial class Gallery : PanelForm
             if (Importing) { batch.Cancel(); return; }
             await DownloadSelected();
         };
-        bottom.Controls.AddRange(new Control[] { status, hd, clear, save });
+        bottom.Controls.AddRange(new Control[] { status, clear, save });
         online.SetBounds(0, U(69), U(984), U(600));
         Place(feed, 24, 4, 190, 34);
         feed.AccessibleName = "在线来源";
         feed.DropDownStyle = ComboBoxStyle.DropDownList;
         feed.Items.AddRange(new object[] { "Wallhaven  ·  图片", "NASA  ·  视频", "NASA  ·  图片" });
-        Place(query, 225, 4, 324, 34);
+        Place(query, 225, 4, 208, 34);
         query.MaxLength = 100;
         query.AccessibleName = "搜索关键词";
         tips.SetToolTip(query, "可选择中文主题或输入英文关键词，回车搜索");
@@ -64,7 +64,7 @@ internal sealed partial class Gallery : PanelForm
             e.SuppressKeyPress = true;
             await Search(1, true);
         };
-        search = ActionButton("一键获取", 562, 0, 114, true);
+        search = ActionButton("搜索", 444, 0, 98, true);
         search.Click += async delegate { await Search(1, true); };
         previous = ActionButton("上一页", 706, 0, 82, false);
         next = ActionButton("下一页", 876, 0, 82, false);
@@ -74,9 +74,40 @@ internal sealed partial class Gallery : PanelForm
         next.Click += async delegate { await Search(page + 1, false); };
         grid.SetBounds(U(24), U(58), U(960), U(541));
         grid.AutoScroll = true;
-        online.Controls.AddRange(new Control[] { feed, query, search, previous, next, pageInfo, grid });
-        Controls.AddRange(new Control[] { title, help, online, bottom });
+        foreach (var field in new[] { feed, query })
+        {
+            var surround = new Sheet(U(10));
+            surround.SetBounds(field.Left, 0, field.Width, U(40));
+            field.FlatStyle = FlatStyle.Flat;
+            field.ForeColor = Ink;
+            field.BackColor = Color.White;
+            field.SetBounds(U(9), U(6), surround.Width - U(18), field.Height);
+            surround.Controls.Add(field);
+            online.Controls.Add(surround);
+        }
+        online.Controls.AddRange(new Control[] { search, hd, previous, next, pageInfo, grid });
+        Controls.AddRange(new Control[] { online, bottom });
         SetupReceiver();
+        Action layout = delegate {
+            if (WindowState == FormWindowState.Minimized) return;
+            int width = ClientSize.Width;
+            int height = ClientSize.Height;
+            receive.SetBounds(width - U(306), U(11), U(154), U(38));
+            online.SetBounds(U(7), U(69), width-U(14), height - U(153));
+            int offset = width - U(984);
+            next.Left = U(876) + offset;
+            previous.Left = U(706) + offset;
+            pageInfo.Left = U(790) + offset;
+            grid.SetBounds(U(15), U(55), width - U(29), online.Height - U(55));
+            bottom.SetBounds(U(12), height - U(79), width - U(24), U(67));
+            save.Location = new Point(bottom.Width - U(184), U(13));
+            clear.Location = new Point(save.Left - U(118), U(13));
+            status.SetBounds(U(17), U(5), clear.Left - U(30), U(57));
+            receiver.Left = (width - receiver.Width)/2;
+            receiver.Top = U(65) + (online.Height - receiver.Height)/2;
+        };
+        SizeChanged += delegate { layout(); };
+        layout();
         feed.SelectedIndexChanged += async delegate {
             bool wall = feed.SelectedIndex == 0;
             string[] choices = wall ? new[] { "风景", "海洋", "雪山", "森林", "夜景", "赛博朋克", "动漫", "日落", "星空" } :
@@ -127,7 +158,7 @@ internal sealed partial class Gallery : PanelForm
             check.Checked = basket.Any(c => c.Source == pair.Value.Source);
             check.Text = added ? "已入库" : check.Checked ? "已选" : "选择";
             check.Enabled = free && !added;
-            check.Parent.BackColor = check.Checked ? Color.FromArgb(214, 242, 237) : Color.White;
+            ((Sheet)check.Parent).Tint = check.Checked ? Color.FromArgb(214, 242, 237) : Color.White;
         }
         syncing = false;
         RefreshReceiver();
@@ -147,10 +178,10 @@ internal sealed partial class Gallery : PanelForm
 
     private PictureBox Tile(Candidate item)
     {
-        var panel = new Panel { Width = U(301), Height = U(233), Margin = new Padding(0,0,U(12),U(14)),
-            BackColor = Color.White, Cursor = Cursors.Hand };
-        var image = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(218,227,232) };
-        image.SetBounds(0,0,U(301),U(169));
+        var panel = new Sheet(U(15)) { Width = U(296), Height = U(233), Margin = new Padding(0,0,U(12),U(14)),
+            Cursor = Cursors.Hand };
+        var image = new ArtBox { Radius = U(11), BackColor = Color.Transparent };
+        image.SetBounds(U(5),U(5),U(286),U(161));
         var name = Caption(item.Title, 9, 171, 280, 28, 10, true, Ink);
         string detail = item.Video ? "视频  ·  NASA" : "图片  ·  NASA";
         if (!item.Dimensions.IsEmpty)
@@ -163,8 +194,8 @@ internal sealed partial class Gallery : PanelForm
             try { System.Diagnostics.Process.Start(item.Source); }
             catch (Exception error) { Report(error.Message); }
         };
-        var choice = new CheckBox { ForeColor = Accent, Cursor = Cursors.Hand };
-        Place(choice, 216, 196, 83, 31);
+        var choice = new CheckBox { ForeColor = Accent, Cursor = Cursors.Hand, BackColor = Color.Transparent };
+        Place(choice, 211, 196, 83, 31);
         cards.Add(choice,item);
         choice.CheckedChanged += delegate {
             if (syncing) return;
